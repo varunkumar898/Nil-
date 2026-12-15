@@ -1,165 +1,536 @@
 package app.tvbrowser.ui
 
-import androidx.compose.foundation.Image
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.tvbrowser.ui.theme.ThemeTokens
+import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
-import androidx.compose.runtime.collectAsState
-import androidx.lifecycle.viewmodel.compose.viewModel
-import app.tvbrowser.ui.HomeViewModel
+import app.tvbrowser.data.SearchEngine
+import app.tvbrowser.data.UserSettings
+import app.tvbrowser.ui.theme.ThemeTokens
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
-fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
-    val pins = viewModel.pins.collectAsState(initial = emptyList())
-    Column(
+fun HomeScreen(viewModel: HomeViewModel) {
+    val pins by viewModel.pins.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+    val activeUrl by viewModel.activeUrl.collectAsState()
+    val statusBanner by viewModel.statusBanner.collectAsState()
+
+    var showInlineKeyboard by remember { mutableStateOf(false) }
+    var showProfileDrawer by remember { mutableStateOf(false) }
+    var queryBuffer by remember { mutableStateOf("") }
+
+    if (activeUrl != null) {
+        WebViewScreen(
+            initialUrl = activeUrl!!,
+            adBlockerEnabled = settings.adBlockerEnabled,
+            incognitoMode = settings.incognitoMode,
+            adBlockMatcher = viewModel.adBlockMatcher,
+            onPinSite = { url, title -> viewModel.pinSite(url, title) },
+            onBlockedRedirect = { url -> viewModel.notifyBlockedRedirect(url) },
+            onExitToHome = { viewModel.closeBrowser() }
+        )
+        return
+    }
+
+    BackHandler(enabled = showProfileDrawer || showInlineKeyboard) {
+        when {
+            showProfileDrawer -> showProfileDrawer = false
+            showInlineKeyboard -> showInlineKeyboard = false
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ThemeTokens.Background)
-            .padding(ThemeTokens.OverscanMargin)
+            .background(Color(settings.theme.bgHex))
     ) {
-        TopBar()
-        Spacer(modifier = Modifier.height(ThemeTokens.SpacingStep))
-        Omnibar()
-        Spacer(modifier = Modifier.height(ThemeTokens.SpacingStep))
-        PinGrid(pins = pins.value)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(ThemeTokens.OverscanMargin),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            TopStatusBar(
+                incognitoMode = settings.incognitoMode,
+                onOpenProfile = { showProfileDrawer = true }
+            )
+
+            // Center Omnibar (opens keyboard inline on OK)
+            OmnibarButton(
+                queryBuffer = queryBuffer,
+                keyboardOpen = showInlineKeyboard,
+                onClick = { showInlineKeyboard = !showInlineKeyboard }
+            )
+
+            if (showInlineKeyboard) {
+                InlineTvKeyboard(
+                    onKey = { ch -> queryBuffer += ch },
+                    onBackspace = { if (queryBuffer.isNotEmpty()) queryBuffer = queryBuffer.dropLast(1) },
+                    onClear = { queryBuffer = "" },
+                    onGo = {
+                        showInlineKeyboard = false
+                        viewModel.navigateToInput(queryBuffer)
+                    }
+                )
+            } else {
+                PinnedSitesGrid(
+                    pins = pins,
+                    onOpenPin = { pin -> viewModel.openUrl(pin.url) },
+                    onAddPortal = { showInlineKeyboard = true }
+                )
+            }
+        }
+
+        if (showProfileDrawer) {
+            ProfileSettingsDrawer(
+                settings = settings,
+                onToggleAdBlocker = { viewModel.toggleAdBlocker() },
+                onToggleAutoCorrect = { viewModel.toggleAutoCorrect() },
+                onToggleIncognito = { viewModel.toggleIncognito() },
+                onSelectTheme = { viewModel.setTheme(it) },
+                onSelectEngine = { viewModel.setSearchEngine(it) },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+
+        statusBanner?.let { msg ->
+            LaunchedEffect(msg) {
+                delay(2500)
+                viewModel.clearBanner()
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp)
+                    .background(ThemeTokens.SurfaceContainerHigh, RoundedCornerShape(12.dp))
+                    .border(1.dp, ThemeTokens.PrimaryContainer, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                Text(text = msg, color = ThemeTokens.OnSurface)
+            }
+        }
     }
 }
 
 @Composable
-fun TopBar() {
+private fun TopStatusBar(
+    incognitoMode: Boolean,
+    onOpenProfile: () -> Unit
+) {
+    var timeText by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            timeText = fmt.format(Date())
+            delay(30_000)
+        }
+    }
+
+    var focused by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (incognitoMode) {
+            Text(
+                text = "Incognito",
+                color = ThemeTokens.Primary,
+                modifier = Modifier
+                    .background(ThemeTokens.SurfaceContainerHigh, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+        Text(text = timeText, color = ThemeTokens.OnSurface)
+        Spacer(modifier = Modifier.width(12.dp))
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .scale(if (focused) ThemeTokens.FocusScale else 1f)
+                .background(ThemeTokens.PrimaryContainer, CircleShape)
+                .border(
+                    width = if (focused) 2.dp else 0.dp,
+                    color = if (focused) ThemeTokens.Primary else Color.Transparent,
+                    shape = CircleShape
+                )
+                .onFocusChanged { focused = it.isFocused }
+                .clickable { onOpenProfile() }
+                .focusable(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = "P", color = ThemeTokens.Background, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun OmnibarButton(
+    queryBuffer: String,
+    keyboardOpen: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid
+    val borderColor = if (focused) ThemeTokens.FocusBorder else ThemeTokens.SurfaceContainerHigh
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .scale(if (focused) 1.02f else 1f)
+            .background(bg, RoundedCornerShape(ThemeTokens.CornerRadius))
+            .border(2.dp, borderColor, RoundedCornerShape(ThemeTokens.CornerRadius))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
+            .focusable()
+            .padding(horizontal = 24.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left side empty per spec
-        Box(modifier = Modifier.weight(1f))
-        // Right side: placeholder icons for connection, clock, avatar
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                painter = painterResource(id = android.R.drawable.stat_notify_sync),
-                contentDescription = "Connection",
-                tint = ThemeTokens.OnSurface,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "12:34",
-                color = ThemeTokens.OnSurface,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                painter = painterResource(id = android.R.drawable.sym_def_app_icon),
-                contentDescription = "Profile",
-                tint = ThemeTokens.Primary,
-                modifier = Modifier.size(32.dp)
-            )
+        Text(
+            text = queryBuffer.ifEmpty { "Search or enter address" },
+            color = if (queryBuffer.isEmpty()) ThemeTokens.Muted else ThemeTokens.OnSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (keyboardOpen) {
+            Text(text = "Hide Keys", color = ThemeTokens.Primary)
         }
     }
 }
 
 @Composable
-fun Omnibar() {
-    // Simplified omnibar placeholder – a box with focus handling
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(76.dp)
-            .background(ThemeTokens.SurfaceContainerMid, shape = androidx.compose.foundation.shape.RoundedCornerShape(ThemeTokens.CornerRadius))
-            .focusable()
-    ) {
-        Text(
-            text = "Search or type address…",
-            color = ThemeTokens.Muted,
-            modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
-        )
-    }
-}
-
-@Composable
-fun PinGrid(pins: List<Pin>) {
+private fun PinnedSitesGrid(
+    pins: List<Pin>,
+    onOpenPin: (Pin) -> Unit,
+    onAddPortal: () -> Unit
+) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(7),
-        horizontalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingStep),
-        verticalArrangement = Arrangement.spacedBy(ThemeTokens.SpacingStep),
-        modifier = Modifier.fillMaxSize()
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth().height(160.dp)
     ) {
-        items(pins) { pin ->
-            PinTile(pin = pin)
+        items(pins, key = { it.id }) { pin ->
+            PinTile(pin = pin, onClick = { onOpenPin(pin) })
         }
-        // Add Portal tile
         item {
-            AddPortalTile()
+            AddTile(onClick = onAddPortal)
         }
     }
 }
 
 @Composable
-fun PinTile(pin: Pin) {
-    Box(
+private fun PinTile(pin: Pin, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
         modifier = Modifier
-            .size(width = 140.dp, height = 140.dp)
-            .background(ThemeTokens.SurfaceContainerHigh, shape = androidx.compose.foundation.shape.RoundedCornerShape(ThemeTokens.CornerRadius))
-            .clickable { /* TODO: open pin */ }
+            .height(110.dp)
+            .scale(if (focused) ThemeTokens.FocusScale else 1f)
+            .background(
+                if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerHigh,
+                RoundedCornerShape(ThemeTokens.CornerRadius)
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) ThemeTokens.FocusBorder else ThemeTokens.SurfaceContainerLow,
+                shape = RoundedCornerShape(ThemeTokens.CornerRadius)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
             .focusable()
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        // Placeholder favicon
-        Icon(
-            painter = painterResource(id = android.R.drawable.ic_menu_compass),
-            contentDescription = null,
-            tint = ThemeTokens.Primary,
-            modifier = Modifier.size(48.dp).align(Alignment.Center)
-        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = pin.title.take(1).uppercase(),
+                color = ThemeTokens.Primary,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = pin.title,
             color = ThemeTokens.OnSurface,
-            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
             maxLines = 1,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-fun AddPortalTile() {
+private fun AddTile(onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .height(110.dp)
+            .scale(if (focused) ThemeTokens.FocusScale else 1f)
+            .background(
+                if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid,
+                RoundedCornerShape(ThemeTokens.CornerRadius)
+            )
+            .border(
+                width = 2.dp,
+                color = if (focused) ThemeTokens.FocusBorder else ThemeTokens.PrimaryContainer.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(ThemeTokens.CornerRadius)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
+            .focusable()
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(text = "+", color = ThemeTokens.Primary, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(text = "Add", color = ThemeTokens.Primary)
+    }
+}
+
+@Composable
+private fun InlineTvKeyboard(
+    onKey: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onGo: () -> Unit
+) {
+    val firstKeyFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        firstKeyFocus.requestFocus()
+    }
+    val rows = listOf(
+        listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+        listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "DEL"),
+        listOf("z", "x", "c", "v", "b", "n", "m", ".", "SPACE"),
+        listOf("CLR", "GO")
+    )
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        rows.forEachIndexed { rowIdx, row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                row.forEachIndexed { colIdx, label ->
+                    val weight = when (label) {
+                        "GO" -> 4f
+                        "SPACE" -> 2f
+                        else -> 1f
+                    }
+                    val mod = Modifier.weight(weight).let { m ->
+                        if (rowIdx == 0 && colIdx == 0) m.focusRequester(firstKeyFocus) else m
+                    }
+                    KeyButton(
+                        label = label,
+                        highlighted = label == "GO",
+                        modifier = mod,
+                        onClick = {
+                            when (label) {
+                                "DEL" -> onBackspace()
+                                "SPACE" -> onKey(" ")
+                                "CLR" -> onClear()
+                                "GO" -> onGo()
+                                else -> onKey(label)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyButton(
+    label: String,
+    highlighted: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> ThemeTokens.PrimaryContainer
+        highlighted -> ThemeTokens.Primary
+        else -> ThemeTokens.SurfaceContainerHigh
+    }
+    val fg = if (focused || highlighted) ThemeTokens.Background else ThemeTokens.OnSurface
+
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .background(bg, RoundedCornerShape(10.dp))
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) ThemeTokens.Primary else Color.Transparent,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
+            .focusable(),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = label, color = fg, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ProfileSettingsDrawer(
+    settings: UserSettings,
+    onToggleAdBlocker: () -> Unit,
+    onToggleAutoCorrect: () -> Unit,
+    onToggleIncognito: () -> Unit,
+    onSelectTheme: (BrowserTheme) -> Unit,
+    onSelectEngine: (SearchEngine) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth(0.45f)
+            .fillMaxHeight()
+            .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
+            .border(1.dp, ThemeTokens.PrimaryContainer.copy(alpha = 0.4f), RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(text = "Settings", color = ThemeTokens.Primary, style = MaterialTheme.typography.headlineMedium)
+
+        DrawerToggleRow("Ad Blocker", settings.adBlockerEnabled, onToggleAdBlocker)
+        DrawerToggleRow("Auto-Correct", settings.autoCorrectEnabled, onToggleAutoCorrect)
+        DrawerToggleRow("Incognito", settings.incognitoMode, onToggleIncognito)
+
+        Text(text = "Theme", color = ThemeTokens.Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BrowserTheme.entries.forEach { theme ->
+                DrawerChip(
+                    label = theme.label,
+                    selected = settings.theme == theme,
+                    onClick = { onSelectTheme(theme) }
+                )
+            }
+        }
+
+        Text(text = "Search Engine", color = ThemeTokens.Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchEngine.entries.take(4).forEach { engine ->
+                DrawerChip(
+                    label = engine.label,
+                    selected = settings.searchEngine == engine,
+                    onClick = { onSelectEngine(engine) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerToggleRow(label: String, enabled: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid,
+                RoundedCornerShape(12.dp)
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) ThemeTokens.FocusBorder else ThemeTokens.SurfaceContainerHigh,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
+            .focusable()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, color = ThemeTokens.OnSurface)
+        Text(
+            text = if (enabled) "ON" else "OFF",
+            color = if (enabled) ThemeTokens.Primary else ThemeTokens.Muted,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun DrawerChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .size(width = 140.dp, height = 140.dp)
-            .background(ThemeTokens.SurfaceContainerMid, shape = androidx.compose.foundation.shape.RoundedCornerShape(ThemeTokens.CornerRadius))
-            .clickable { /* TODO: open add dialog */ }
+            .background(
+                if (selected) ThemeTokens.PrimaryContainer else ThemeTokens.SurfaceContainerHigh,
+                RoundedCornerShape(10.dp)
+            )
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) ThemeTokens.Primary else Color.Transparent,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
             .focusable()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Icon(
-            painter = painterResource(id = android.R.drawable.ic_input_add),
-            contentDescription = "Add Portal",
-            tint = ThemeTokens.Primary,
-            modifier = Modifier.size(48.dp).align(Alignment.Center)
-        )
         Text(
-            text = "Add Portal",
-            color = ThemeTokens.OnSurface,
-            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+            text = label,
+            color = if (selected) ThemeTokens.Background else ThemeTokens.OnSurface
         )
     }
 }

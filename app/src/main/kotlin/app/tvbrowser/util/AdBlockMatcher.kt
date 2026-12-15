@@ -1,0 +1,63 @@
+package app.tvbrowser.util
+
+/**
+ * Lightweight, low-RAM host & rule matcher plus external redirect guard.
+ * Uses a HashSet for O(1) host lookup to keep memory well under low-RAM TV limits (<1 GB).
+ */
+class AdBlockMatcher(
+    blockedHosts: Set<String> = DEFAULT_AD_HOSTS
+) {
+    private val hosts = HashSet<String>(blockedHosts.size).apply {
+        blockedHosts.forEach { add(it.lowercase()) }
+    }
+
+    fun shouldBlockUrl(url: String): Boolean {
+        val host = extractHost(url) ?: return false
+        if (hosts.contains(host)) return true
+        var idx = host.indexOf('.')
+        while (idx != -1) {
+            val parent = host.substring(idx + 1)
+            if (hosts.contains(parent)) return true
+            idx = host.indexOf('.', idx + 1)
+        }
+        return false
+    }
+
+    fun isExternalAppRedirect(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return !lower.startsWith("http://") && !lower.startsWith("https://")
+    }
+
+    private fun extractHost(url: String): String? {
+        val noScheme = url.substringAfter("://", "")
+        if (noScheme.isEmpty()) return null
+        return noScheme.substringBefore('/').substringBefore(':').lowercase()
+    }
+
+    companion object {
+        val DEFAULT_AD_HOSTS = setOf(
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "googletagmanager.com",
+            "google-analytics.com",
+            "adservice.google.com",
+            "ads.youtube.com",
+            "pagead2.googlesyndication.com",
+            "adnxs.com",
+            "adsrvr.org",
+            "taboola.com",
+            "outbrain.com",
+            "criteo.com",
+            "pubmatic.com",
+            "rubiconproject.com",
+            "openx.net",
+            "scorecardresearch.com",
+            "facebook.net",
+            "connect.facebook.net",
+            "amazon-adsystem.com",
+            "popads.net",
+            "propellerads.com"
+        )
+    }
+}

@@ -1,0 +1,306 @@
+package app.tvbrowser.ui
+
+import android.annotation.SuppressLint
+import android.net.http.SslError
+import android.os.Build
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SafeBrowsingResponse
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.tvbrowser.BuildConfig
+import app.tvbrowser.ui.theme.ThemeTokens
+import app.tvbrowser.util.AdBlockMatcher
+import app.tvbrowser.util.InputResolver
+import java.io.ByteArrayInputStream
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun WebViewScreen(
+    initialUrl: String,
+    adBlockerEnabled: Boolean,
+    incognitoMode: Boolean,
+    adBlockMatcher: AdBlockMatcher,
+    onPinSite: (url: String, title: String?) -> Unit,
+    onBlockedRedirect: (String) -> Unit,
+    onExitToHome: () -> Unit
+) {
+    val context = LocalContext.current
+    var currentUrl by remember { mutableStateOf(initialUrl) }
+    var currentTitle by remember { mutableStateOf<String?>(null) }
+    var sslErrorMessage by remember { mutableStateOf<String?>(null) }
+    var customFullscreenView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    val webView = remember {
+        WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            if (BuildConfig.DEBUG) {
+                WebView.setWebContentsDebuggingEnabled(true)
+            }
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = !incognitoMode
+                allowFileAccess = false
+                allowContentAccess = false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = false
+                mediaPlaybackRequiresUserGesture = true
+                @Suppress("DEPRECATION")
+                saveFormData = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
+                }
+            }
+            CookieManager.getInstance().apply {
+                setAcceptCookie(!incognitoMode)
+                setAcceptThirdPartyCookies(this@apply, false)
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (incognitoMode) {
+                webView.clearHistory()
+                webView.clearCache(true)
+                CookieManager.getInstance().removeAllCookies(null)
+            }
+            webView.destroy()
+        }
+    }
+
+    BackHandler {
+        when {
+            customFullscreenView != null -> {
+                customViewCallback?.onCustomViewHidden()
+                customFullscreenView = null
+                customViewCallback = null
+            }
+            sslErrorMessage != null -> {
+                sslErrorMessage = null
+                if (webView.canGoBack()) webView.goBack() else onExitToHome()
+            }
+            webView.canGoBack() -> webView.goBack()
+            else -> onExitToHome()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(ThemeTokens.Background)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Minimal browser bar (5-button D-pad reachable)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ThemeTokens.SurfaceContainerLow)
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BrowserBarButton("Back") {
+                        if (webView.canGoBack()) webView.goBack() else onExitToHome()
+                    }
+                    BrowserBarButton("Reload") {
+                        sslErrorMessage = null
+                        webView.reload()
+                    }
+                    Text(
+                        text = InputResolver.formatDisplayUrl(currentUrl),
+                        color = ThemeTokens.OnSurface,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BrowserBarButton("Pin") { onPinSite(currentUrl, currentTitle) }
+                    BrowserBarButton("Home", highlighted = true) { onExitToHome() }
+                }
+            }
+
+            if (sslErrorMessage != null) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Connection not secure",
+                            color = ThemeTokens.Error
+                        )
+                        Text(
+                            text = sslErrorMessage ?: "TLS certificate verification failed.",
+                            color = ThemeTokens.Muted
+                        )
+                        BrowserBarButton("Go Back", highlighted = true) {
+                            sslErrorMessage = null
+                            if (webView.canGoBack()) webView.goBack() else onExitToHome()
+                        }
+                    }
+                }
+            } else {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = {
+                        webView.webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val target = request?.url?.toString() ?: return true
+                                if (adBlockMatcher.isExternalAppRedirect(target)) {
+                                    onBlockedRedirect(target)
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val reqUrl = request?.url?.toString() ?: return null
+                                if (adBlockerEnabled && adBlockMatcher.shouldBlockUrl(reqUrl)) {
+                                    return WebResourceResponse(
+                                        "text/plain",
+                                        "utf-8",
+                                        ByteArrayInputStream(ByteArray(0))
+                                    )
+                                }
+                                return super.shouldInterceptRequest(view, request)
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                if (url != null) currentUrl = url
+                                currentTitle = view?.title
+                            }
+
+                            override fun onReceivedSslError(
+                                view: WebView?,
+                                handler: SslErrorHandler?,
+                                error: SslError?
+                            ) {
+                                handler?.cancel()
+                                sslErrorMessage = "Blocked untrusted certificate (${error?.primaryError ?: 0})."
+                            }
+
+                            override fun onSafeBrowsingHit(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                threatType: Int,
+                                callback: SafeBrowsingResponse?
+                            ) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                    callback?.backToSafety(true)
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                onExitToHome()
+                                return true
+                            }
+                        }
+
+                        webView.webChromeClient = object : WebChromeClient() {
+                            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                customFullscreenView = view
+                                customViewCallback = callback
+                            }
+
+                            override fun onHideCustomView() {
+                                customFullscreenView = null
+                                customViewCallback = null
+                            }
+                        }
+
+                        webView.loadUrl(initialUrl)
+                        webView
+                    }
+                )
+            }
+        }
+
+        customFullscreenView?.let { fsView ->
+            AndroidView(
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        (fsView.parent as? ViewGroup)?.removeView(fsView)
+                        addView(fsView)
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserBarButton(
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bg = if (highlighted) ThemeTokens.PrimaryContainer else ThemeTokens.SurfaceContainerHigh
+    val fg = if (highlighted) ThemeTokens.Background else ThemeTokens.OnSurface
+    Box(
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(10.dp))
+            .border(1.dp, ThemeTokens.FocusBorder.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .focusable()
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text(text = label, color = fg)
+    }
+}
