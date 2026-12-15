@@ -13,6 +13,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
@@ -125,7 +127,7 @@ fun WebViewScreen(
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                setSupportMultipleWindows(false)
+                setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
                 mediaPlaybackRequiresUserGesture = true
                 @Suppress("DEPRECATION")
@@ -261,6 +263,7 @@ fun WebViewScreen(
                                     view.evaluateJavascript(
                                         """
                                         (function(){
+                                          window.open = function(){ return null; };
                                           const s = document.createElement('style');
                                           s.textContent = '.ad-showing .video-ads, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer { display:none !important; }';
                                           (document.head || document.documentElement).appendChild(s);
@@ -303,6 +306,48 @@ fun WebViewScreen(
                         }
 
                         webView.webChromeClient = object : WebChromeClient() {
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?
+                            ): Boolean {
+                                // Block all popup windows / target=_blank redirects
+                                onBlockedRedirect("popup")
+                                return false
+                            }
+
+                            override fun onJsAlert(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
+                            override fun onJsConfirm(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                result: JsResult?
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
+                            override fun onJsPrompt(
+                                view: WebView?,
+                                url: String?,
+                                message: String?,
+                                defaultValue: String?,
+                                result: JsPromptResult?
+                            ): Boolean {
+                                result?.cancel()
+                                return true
+                            }
+
                             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                                 customFullscreenView = view
                                 customViewCallback = callback
