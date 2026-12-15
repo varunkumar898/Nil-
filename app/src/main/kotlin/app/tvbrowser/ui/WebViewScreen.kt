@@ -1,8 +1,12 @@
 package app.tvbrowser.ui
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.http.SslError
 import android.os.Build
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -31,7 +35,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +75,14 @@ fun WebViewScreen(
     var sslErrorMessage by remember { mutableStateOf<String?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var showUrlBar by remember { mutableStateOf(true) }
+    var lastActivityTick by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(lastActivityTick) {
+        showUrlBar = true
+        delay(3500)
+        showUrlBar = false
+    }
 
     val webView = remember {
         WebView(context).apply {
@@ -128,69 +146,57 @@ fun WebViewScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(ThemeTokens.Background)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal browser bar (5-button D-pad reachable)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ThemeTokens.SurfaceContainerLow)
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ThemeTokens.Background)
+            .onPreviewKeyEvent {
+                lastActivityTick++
+                false
+            }
+    ) {
+        if (sslErrorMessage != null) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    BrowserBarButton("Back") {
+                    Text(
+                        text = "Connection not secure",
+                        color = ThemeTokens.Error
+                    )
+                    Text(
+                        text = sslErrorMessage ?: "TLS certificate verification failed.",
+                        color = ThemeTokens.Muted
+                    )
+                    BrowserBarButton("Go Back", highlighted = true) {
+                        sslErrorMessage = null
                         if (webView.canGoBack()) webView.goBack() else onExitToHome()
                     }
-                    BrowserBarButton("Reload") {
-                        sslErrorMessage = null
-                        webView.reload()
-                    }
-                    Text(
-                        text = InputResolver.formatDisplayUrl(currentUrl),
-                        color = ThemeTokens.OnSurface,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrowserBarButton("Pin") { onPinSite(currentUrl, currentTitle) }
-                    BrowserBarButton("Home", highlighted = true) { onExitToHome() }
                 }
             }
-
-            if (sslErrorMessage != null) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Connection not secure",
-                            color = ThemeTokens.Error
-                        )
-                        Text(
-                            text = sslErrorMessage ?: "TLS certificate verification failed.",
-                            color = ThemeTokens.Muted
-                        )
-                        BrowserBarButton("Go Back", highlighted = true) {
-                            sslErrorMessage = null
-                            if (webView.canGoBack()) webView.goBack() else onExitToHome()
+        } else {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = {
+                    webView.setOnKeyListener { _, keyCode, event ->
+                        lastActivityTick++
+                        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
+                            event.action == KeyEvent.ACTION_DOWN &&
+                            event.isLongPress
+                        ) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
+                            onPinSite(currentUrl, currentTitle)
+                            true
+                        } else {
+                            false
                         }
                     }
-                }
-            } else {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = {
-                        webView.webViewClient = object : WebViewClient() {
+                    webView.webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?
@@ -267,6 +273,25 @@ fun WebViewScreen(
                         webView.loadUrl(initialUrl)
                         webView
                     }
+                )
+        }
+
+        AnimatedVisibility(
+            visible = showUrlBar && sslErrorMessage == null && customFullscreenView == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(ThemeTokens.SurfaceContainerLow.copy(alpha = 0.92f), RoundedCornerShape(12.dp))
+                    .border(1.dp, ThemeTokens.FocusBorder.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = InputResolver.formatDisplayUrl(currentUrl),
+                    color = ThemeTokens.OnSurface,
+                    maxLines = 1
                 )
             }
         }

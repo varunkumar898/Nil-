@@ -2,6 +2,7 @@ package app.tvbrowser.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.tvbrowser.data.AccentColor
 import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
 import app.tvbrowser.data.PinDao
@@ -101,6 +102,10 @@ class HomeViewModel @Inject constructor(
 
     fun setTheme(theme: BrowserTheme) {
         viewModelScope.launch { settingsRepository.setTheme(theme) }
+    }
+
+    fun setAccentColor(accent: AccentColor) {
+        viewModelScope.launch { settingsRepository.setAccentColor(accent) }
     }
 
     fun setSearchEngine(engine: SearchEngine) {

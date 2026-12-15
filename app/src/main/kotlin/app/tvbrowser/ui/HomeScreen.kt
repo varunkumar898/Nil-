@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.tvbrowser.data.AccentColor
 import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
 import app.tvbrowser.data.SearchEngine
@@ -131,6 +132,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 onToggleAutoCorrect = { viewModel.toggleAutoCorrect() },
                 onToggleIncognito = { viewModel.toggleIncognito() },
                 onSelectTheme = { viewModel.setTheme(it) },
+                onSelectAccent = { viewModel.setAccentColor(it) },
                 onSelectEngine = { viewModel.setSearchEngine(it) },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
@@ -436,19 +438,21 @@ private fun ProfileSettingsDrawer(
     onToggleAutoCorrect: () -> Unit,
     onToggleIncognito: () -> Unit,
     onSelectTheme: (BrowserTheme) -> Unit,
+    onSelectAccent: (AccentColor) -> Unit,
     onSelectEngine: (SearchEngine) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = Color(settings.accentColor.hex)
     Column(
         modifier = modifier
             .fillMaxWidth(0.45f)
             .fillMaxHeight()
             .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
-            .border(1.dp, ThemeTokens.PrimaryContainer.copy(alpha = 0.4f), RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
+            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
             .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(text = "Settings", color = ThemeTokens.Primary, style = MaterialTheme.typography.headlineMedium)
+        Text(text = "Settings", color = accent, style = MaterialTheme.typography.headlineMedium)
 
         DrawerToggleRow("Ad Blocker", settings.adBlockerEnabled, onToggleAdBlocker)
         DrawerToggleRow("Auto-Correct", settings.autoCorrectEnabled, onToggleAutoCorrect)
@@ -460,7 +464,29 @@ private fun ProfileSettingsDrawer(
                 DrawerChip(
                     label = theme.label,
                     selected = settings.theme == theme,
+                    accentColor = accent,
                     onClick = { onSelectTheme(theme) }
+                )
+            }
+        }
+
+        Text(text = "Color", color = ThemeTokens.Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AccentColor.entries.forEach { colorOption ->
+                var focused by remember { mutableStateOf(false) }
+                val selected = settings.accentColor == colorOption
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(Color(colorOption.hex), CircleShape)
+                        .border(
+                            width = if (selected || focused) 3.dp else 1.dp,
+                            color = if (selected || focused) ThemeTokens.OnSurface else Color.Transparent,
+                            shape = CircleShape
+                        )
+                        .onFocusChanged { focused = it.isFocused }
+                        .clickable { onSelectAccent(colorOption) }
+                        .focusable()
                 )
             }
         }
@@ -471,6 +497,7 @@ private fun ProfileSettingsDrawer(
                 DrawerChip(
                     label = engine.label,
                     selected = settings.searchEngine == engine,
+                    accentColor = accent,
                     onClick = { onSelectEngine(engine) }
                 )
             }
@@ -510,17 +537,22 @@ private fun DrawerToggleRow(label: String, enabled: Boolean, onClick: () -> Unit
 }
 
 @Composable
-private fun DrawerChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DrawerChip(
+    label: String,
+    selected: Boolean,
+    accentColor: Color = ThemeTokens.PrimaryContainer,
+    onClick: () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .background(
-                if (selected) ThemeTokens.PrimaryContainer else ThemeTokens.SurfaceContainerHigh,
+                if (selected) accentColor else ThemeTokens.SurfaceContainerHigh,
                 RoundedCornerShape(10.dp)
             )
             .border(
                 width = if (focused) 2.dp else 0.dp,
-                color = if (focused) ThemeTokens.Primary else Color.Transparent,
+                color = if (focused) accentColor else Color.Transparent,
                 shape = RoundedCornerShape(10.dp)
             )
             .onFocusChanged { focused = it.isFocused }

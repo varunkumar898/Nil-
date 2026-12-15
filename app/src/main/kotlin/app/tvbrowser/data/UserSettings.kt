@@ -19,6 +19,14 @@ enum class BrowserTheme(val label: String, val bgHex: Long) {
     SLATE("Slate", 0xFF181A1F)
 }
 
+enum class AccentColor(val label: String, val hex: Long) {
+    CHAMPAGNE("Champagne", 0xFFE3C288),
+    EMERALD("Emerald", 0xFF6EE7B7),
+    CORAL("Coral", 0xFFFCA5A5),
+    AMBER("Amber", 0xFFFBBF24),
+    SILVER("Silver", 0xFFE2E8F0)
+}
+
 enum class SearchEngine(
     val label: String,
     val searchTemplate: String
@@ -32,6 +40,7 @@ enum class SearchEngine(
 
 data class UserSettings(
     val theme: BrowserTheme = BrowserTheme.WARM_DARK,
+    val accentColor: AccentColor = AccentColor.CHAMPAGNE,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val incognitoMode: Boolean = false,
     val adBlockerEnabled: Boolean = true,
@@ -44,6 +53,7 @@ class SettingsRepository @Inject constructor(
 ) {
     private object Keys {
         val THEME = stringPreferencesKey("theme")
+        val ACCENT = stringPreferencesKey("accent")
         val SEARCH_ENGINE = stringPreferencesKey("search_engine")
         val INCOGNITO = booleanPreferencesKey("incognito")
         val ADBLOCKER = booleanPreferencesKey("adblocker")
@@ -55,6 +65,9 @@ class SettingsRepository @Inject constructor(
             theme = runCatching {
                 BrowserTheme.valueOf(prefs[Keys.THEME] ?: BrowserTheme.WARM_DARK.name)
             }.getOrDefault(BrowserTheme.WARM_DARK),
+            accentColor = runCatching {
+                AccentColor.valueOf(prefs[Keys.ACCENT] ?: AccentColor.CHAMPAGNE.name)
+            }.getOrDefault(AccentColor.CHAMPAGNE),
             searchEngine = runCatching {
                 SearchEngine.valueOf(prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.GOOGLE.name)
             }.getOrDefault(SearchEngine.GOOGLE),
@@ -66,6 +79,10 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setTheme(theme: BrowserTheme) {
         context.dataStore.edit { it[Keys.THEME] = theme.name }
+    }
+
+    suspend fun setAccentColor(accent: AccentColor) {
+        context.dataStore.edit { it[Keys.ACCENT] = accent.name }
     }
 
     suspend fun setSearchEngine(engine: SearchEngine) {
