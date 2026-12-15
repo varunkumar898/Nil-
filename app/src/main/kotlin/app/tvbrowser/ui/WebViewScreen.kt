@@ -97,6 +97,11 @@ fun WebViewScreen(
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = !incognitoMode
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                textZoom = 115
+                builtInZoomControls = false
+                displayZoomControls = false
                 allowFileAccess = false
                 allowContentAccess = false
                 @Suppress("DEPRECATION")
@@ -113,6 +118,9 @@ fun WebViewScreen(
                     safeBrowsingEnabled = true
                 }
             }
+            isFocusable = true
+            isFocusableInTouchMode = true
+            requestFocus()
             val wv = this
             CookieManager.getInstance().apply {
                 setAcceptCookie(!incognitoMode)

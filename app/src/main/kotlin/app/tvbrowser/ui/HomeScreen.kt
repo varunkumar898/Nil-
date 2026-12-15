@@ -1,6 +1,11 @@
 package app.tvbrowser.ui
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,9 +22,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -45,8 +53,10 @@ import app.tvbrowser.data.AccentColor
 import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
 import app.tvbrowser.data.SearchEngine
+import app.tvbrowser.data.TvSearchResult
 import app.tvbrowser.data.UserSettings
 import app.tvbrowser.ui.theme.ThemeTokens
+import app.tvbrowser.util.InputResolver
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -57,11 +67,30 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val pins by viewModel.pins.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val activeUrl by viewModel.activeUrl.collectAsState()
+    val searchResults by viewModel.searchResults.collectAsState()
+    val searchFallbackUrl by viewModel.searchFallbackUrl.collectAsState()
+    val isSearching by viewModel.isSearching.collectAsState()
+    val suggestions by viewModel.suggestions.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     var showInlineKeyboard by remember { mutableStateOf(false) }
     var showProfileDrawer by remember { mutableStateOf(false) }
     var queryBuffer by remember { mutableStateOf("") }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                queryBuffer = spoken
+                viewModel.navigateToInput(spoken)
+            }
+        }
+    }
 
     if (activeUrl != null) {
         WebViewScreen(
@@ -76,10 +105,11 @@ fun HomeScreen(viewModel: HomeViewModel) {
         return
     }
 
-    BackHandler(enabled = showProfileDrawer || showInlineKeyboard) {
+    BackHandler(enabled = showProfileDrawer || showInlineKeyboard || searchResults != null) {
         when {
             showProfileDrawer -> showProfileDrawer = false
             showInlineKeyboard -> showInlineKeyboard = false
+            searchResults != null -> viewModel.clearSearchResults()
         }
     }
 
@@ -99,22 +129,86 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 onOpenProfile = { showProfileDrawer = true }
             )
 
-            // Center Omnibar (opens keyboard inline on OK)
-            OmnibarButton(
-                queryBuffer = queryBuffer,
-                keyboardOpen = showInlineKeyboard,
-                onClick = { showInlineKeyboard = !showInlineKeyboard }
-            )
+            // Center Omnibar + Mic button (opens keyboard inline on OK)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OmnibarButton(
+                    queryBuffer = queryBuffer,
+                    keyboardOpen = showInlineKeyboard,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showInlineKeyboard = !showInlineKeyboard }
+                )
+                MicButton(
+                    accentColor = Color(settings.accentColor.hex),
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                            )
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                            .onFailure { viewModel.showMessage("Voice search not available on this TV") }
+                    }
+                )
+            }
 
             if (showInlineKeyboard) {
-                InlineTvKeyboard(
-                    onKey = { ch -> queryBuffer += ch },
-                    onBackspace = { if (queryBuffer.isNotEmpty()) queryBuffer = queryBuffer.dropLast(1) },
-                    onClear = { queryBuffer = "" },
-                    onGo = {
-                        showInlineKeyboard = false
-                        viewModel.navigateToInput(queryBuffer)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (suggestions.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(suggestions) { suggestion ->
+                                DrawerChip(
+                                    label = suggestion,
+                                    selected = false,
+                                    accentColor = Color(settings.accentColor.hex),
+                                    onClick = {
+                                        queryBuffer = suggestion
+                                        showInlineKeyboard = false
+                                        viewModel.navigateToInput(suggestion)
+                                    }
+                                )
+                            }
+                        }
                     }
+                    InlineTvKeyboard(
+                        onKey = { ch ->
+                            queryBuffer += ch
+                            viewModel.updateQuerySuggestions(queryBuffer)
+                        },
+                        onBackspace = {
+                            if (queryBuffer.isNotEmpty()) {
+                                queryBuffer = queryBuffer.dropLast(1)
+                                viewModel.updateQuerySuggestions(queryBuffer)
+                            }
+                        },
+                        onClear = {
+                            queryBuffer = ""
+                            viewModel.updateQuerySuggestions("")
+                        },
+                        onGo = {
+                            showInlineKeyboard = false
+                            viewModel.navigateToInput(queryBuffer)
+                        }
+                    )
+                }
+            } else if (isSearching) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(160.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = "Searching...", color = Color(settings.accentColor.hex))
+                }
+            } else if (searchResults != null) {
+                ThemedSearchResults(
+                    results = searchResults!!,
+                    accentColor = Color(settings.accentColor.hex),
+                    fallbackUrl = searchFallbackUrl,
+                    onOpenResult = { url -> viewModel.openUrl(url) }
                 )
             } else {
                 PinnedSitesGrid(
@@ -134,6 +228,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 onSelectTheme = { viewModel.setTheme(it) },
                 onSelectAccent = { viewModel.setAccentColor(it) },
                 onSelectEngine = { viewModel.setSearchEngine(it) },
+                onCheckUpdate = { viewModel.checkForOtaUpdate() },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
@@ -214,6 +309,7 @@ private fun TopStatusBar(
 private fun OmnibarButton(
     queryBuffer: String,
     keyboardOpen: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -221,8 +317,7 @@ private fun OmnibarButton(
     val borderColor = if (focused) ThemeTokens.FocusBorder else ThemeTokens.SurfaceContainerHigh
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .height(72.dp)
             .scale(if (focused) 1.02f else 1f)
             .background(bg, RoundedCornerShape(ThemeTokens.CornerRadius))
@@ -244,6 +339,38 @@ private fun OmnibarButton(
         if (keyboardOpen) {
             Text(text = "Hide Keys", color = ThemeTokens.Primary)
         }
+    }
+}
+
+@Composable
+private fun MicButton(
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .scale(if (focused) ThemeTokens.FocusScale else 1f)
+            .background(
+                if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid,
+                RoundedCornerShape(ThemeTokens.CornerRadius)
+            )
+            .border(
+                width = 2.dp,
+                color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
+                shape = RoundedCornerShape(ThemeTokens.CornerRadius)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
+            .focusable(),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "MIC",
+            color = accentColor,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -432,6 +559,64 @@ private fun KeyButton(
 }
 
 @Composable
+private fun ThemedSearchResults(
+    results: List<TvSearchResult>,
+    accentColor: Color,
+    fallbackUrl: String?,
+    onOpenResult: (String) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().height(210.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(results) { item ->
+            var focused by remember { mutableStateOf(false) }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .border(
+                        width = if (focused) 2.dp else 1.dp,
+                        color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .onFocusChanged { focused = it.isFocused }
+                    .clickable { onOpenResult(item.url) }
+                    .focusable()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = item.title,
+                    color = accentColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = InputResolver.formatDisplayUrl(item.url),
+                    color = ThemeTokens.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (fallbackUrl != null) {
+            item {
+                DrawerChip(
+                    label = "Open full web results",
+                    selected = false,
+                    accentColor = accentColor,
+                    onClick = { onOpenResult(fallbackUrl) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProfileSettingsDrawer(
     settings: UserSettings,
     onToggleAdBlocker: () -> Unit,
@@ -440,6 +625,7 @@ private fun ProfileSettingsDrawer(
     onSelectTheme: (BrowserTheme) -> Unit,
     onSelectAccent: (AccentColor) -> Unit,
     onSelectEngine: (SearchEngine) -> Unit,
+    onCheckUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = Color(settings.accentColor.hex)
@@ -502,6 +688,13 @@ private fun ProfileSettingsDrawer(
                 )
             }
         }
+
+        DrawerChip(
+            label = "Check for OTA Update",
+            selected = false,
+            accentColor = accent,
+            onClick = onCheckUpdate
+        )
     }
 }
 
