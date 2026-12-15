@@ -12,7 +12,11 @@ class AdBlockMatcher(
     }
 
     fun shouldBlockUrl(url: String): Boolean {
-        val host = extractHost(url) ?: return false
+        val lower = url.lowercase()
+        if (lower.contains("/pagead/") || lower.contains("/player/ad_break") || lower.contains("ptracking?")) {
+            return true
+        }
+        val host = extractHost(lower) ?: return false
         if (hosts.contains(host)) return true
         var idx = host.indexOf('.')
         while (idx != -1) {

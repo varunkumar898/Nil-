@@ -227,6 +227,20 @@ fun WebViewScreen(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 if (url != null) currentUrl = url
                                 currentTitle = view?.title
+                                if (adBlockerEnabled && view != null) {
+                                    view.evaluateJavascript(
+                                        """
+                                        (function(){
+                                          const s = document.createElement('style');
+                                          s.textContent = '.ad-showing .video-ads, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer { display:none !important; }';
+                                          (document.head || document.documentElement).appendChild(s);
+                                          const skip = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button');
+                                          if (skip) skip.click();
+                                        })();
+                                        """.trimIndent(),
+                                        null
+                                    )
+                                }
                             }
 
                             override fun onReceivedSslError(
