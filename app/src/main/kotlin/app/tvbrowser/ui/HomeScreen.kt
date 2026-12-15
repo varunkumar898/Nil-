@@ -641,9 +641,11 @@ private fun ThemedSearchResults(
     fallbackUrl: String?,
     onOpenResult: (String) -> Unit
 ) {
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxWidth().height(210.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items(results) { item ->
             var focused by remember { mutableStateOf(false) }
@@ -662,7 +664,7 @@ private fun ThemedSearchResults(
                     .onFocusChanged { focused = it.isFocused }
                     .clickable { onOpenResult(item.url) }
                     .focusable()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Text(
                     text = item.title,

@@ -31,6 +31,7 @@ enum class SearchEngine(
     val label: String,
     val searchTemplate: String
 ) {
+    NIL("Nil Search", "https://duckduckgo.com/?q=%s"),
     GOOGLE("Google", "https://www.google.com/search?q=%s"),
     BRAVE("Brave", "https://search.brave.com/search?q=%s"),
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q=%s"),
@@ -46,7 +47,7 @@ data class RecentItem(
 data class UserSettings(
     val theme: BrowserTheme = BrowserTheme.WARM_DARK,
     val accentColor: AccentColor = AccentColor.CHAMPAGNE,
-    val searchEngine: SearchEngine = SearchEngine.GOOGLE,
+    val searchEngine: SearchEngine = SearchEngine.NIL,
     val incognitoMode: Boolean = false,
     val adBlockerEnabled: Boolean = true,
     val autoCorrectEnabled: Boolean = false,
