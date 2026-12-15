@@ -84,8 +84,7 @@ class HomeViewModel @Inject constructor(
         when (val target = InputResolver.resolveInput(raw, settings.value.searchEngine)) {
             is NavigationTarget.Empty -> Unit
             is NavigationTarget.Url -> {
-                _searchResults.value = null
-                _activeUrl.value = target.url
+                openUrl(target.url)
             }
             is NavigationTarget.Search -> {
                 _searchFallbackUrl.value = target.searchUrl
@@ -147,8 +146,22 @@ class HomeViewModel @Inject constructor(
         _searchFallbackUrl.value = null
     }
 
-    fun openUrl(url: String) {
+    fun openUrl(url: String, title: String? = null) {
+        _searchResults.value = null
         _activeUrl.value = url
+        if (!settings.value.incognitoMode) {
+            val label = title?.takeIf { it.isNotBlank() }
+                ?: InputResolver.formatDisplayUrl(url).substringBefore('/')
+            viewModelScope.launch { settingsRepository.addRecent(label, url) }
+        }
+    }
+
+    fun recordVisit(url: String, title: String?) {
+        if (!settings.value.incognitoMode && url.startsWith("http")) {
+            val label = title?.takeIf { it.isNotBlank() }
+                ?: InputResolver.formatDisplayUrl(url).substringBefore('/')
+            viewModelScope.launch { settingsRepository.addRecent(label, url) }
+        }
     }
 
     fun closeBrowser() {
@@ -194,7 +207,11 @@ class HomeViewModel @Inject constructor(
     }
 
     fun toggleIncognito() {
-        viewModelScope.launch { settingsRepository.setIncognito(!settings.value.incognitoMode) }
+        val next = !settings.value.incognitoMode
+        viewModelScope.launch {
+            settingsRepository.setIncognito(next)
+            if (next) settingsRepository.clearRecents()
+        }
     }
 
     fun toggleAdBlocker() {

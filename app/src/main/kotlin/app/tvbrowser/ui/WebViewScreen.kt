@@ -9,6 +9,9 @@ import android.os.Build
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SafeBrowsingResponse
@@ -67,6 +70,7 @@ fun WebViewScreen(
     incognitoMode: Boolean,
     adBlockMatcher: AdBlockMatcher,
     onPinSite: (url: String, title: String?) -> Unit,
+    onVisit: (url: String, title: String?) -> Unit = { _, _ -> },
     onBlockedRedirect: (String) -> Unit,
     onExitToHome: () -> Unit
 ) {
@@ -77,6 +81,7 @@ fun WebViewScreen(
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var showUrlBar by remember { mutableStateOf(true) }
+    var showWebKeyboard by remember { mutableStateOf(false) }
     var lastActivityTick by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(lastActivityTick) {
@@ -86,7 +91,17 @@ fun WebViewScreen(
     }
 
     val webView = remember {
-        WebView(context).apply {
+        object : WebView(context) {
+            override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+                // Suppress default Android keyboard; use Nil Browser's custom TV keyboard instead
+                post {
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(windowToken, 0)
+                    showWebKeyboard = true
+                }
+                return null
+            }
+        }.apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -102,6 +117,7 @@ fun WebViewScreen(
                 textZoom = 115
                 builtInZoomControls = false
                 displayZoomControls = false
+                userAgentString = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
                 allowFileAccess = false
                 allowContentAccess = false
                 @Suppress("DEPRECATION")
@@ -142,6 +158,7 @@ fun WebViewScreen(
 
     BackHandler {
         when {
+            showWebKeyboard -> showWebKeyboard = false
             customFullscreenView != null -> {
                 customViewCallback?.onCustomViewHidden()
                 customFullscreenView = null
@@ -235,7 +252,10 @@ fun WebViewScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                if (url != null) currentUrl = url
+                                if (url != null) {
+                                    currentUrl = url
+                                    onVisit(url, view?.title)
+                                }
                                 currentTitle = view?.title
                                 if (adBlockerEnabled && view != null) {
                                     view.evaluateJavascript(
@@ -316,6 +336,46 @@ fun WebViewScreen(
                     text = InputResolver.formatDisplayUrl(currentUrl),
                     color = ThemeTokens.OnSurface,
                     maxLines = 1
+                )
+            }
+        }
+
+        if (showWebKeyboard && sslErrorMessage == null && customFullscreenView == null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(ThemeTokens.Background.copy(alpha = 0.96f))
+                    .padding(horizontal = 32.dp, vertical = 16.dp)
+            ) {
+                InlineTvKeyboard(
+                    goLabel = "GO",
+                    onKey = { ch ->
+                        val escaped = ch.replace("\\", "\\\\").replace("'", "\\'")
+                        webView.evaluateJavascript(
+                            "(function(){var e=document.activeElement;if(e&&'value'in e){e.value+='$escaped';e.dispatchEvent(new Event('input',{bubbles:true}));}})();",
+                            null
+                        )
+                    },
+                    onBackspace = {
+                        webView.evaluateJavascript(
+                            "(function(){var e=document.activeElement;if(e&&'value'in e&&e.value.length>0){e.value=e.value.slice(0,-1);e.dispatchEvent(new Event('input',{bubbles:true}));}})();",
+                            null
+                        )
+                    },
+                    onClear = {
+                        webView.evaluateJavascript(
+                            "(function(){var e=document.activeElement;if(e&&'value'in e){e.value='';e.dispatchEvent(new Event('input',{bubbles:true}));}})();",
+                            null
+                        )
+                    },
+                    onGo = {
+                        showWebKeyboard = false
+                        webView.evaluateJavascript(
+                            "(function(){var e=document.activeElement;if(e&&e.form){e.form.submit();}else if(e){e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));}})();",
+                            null
+                        )
+                    }
                 )
             }
         }

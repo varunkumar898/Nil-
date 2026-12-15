@@ -1,14 +1,18 @@
 package app.tvbrowser.ui
 
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,12 +50,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.tvbrowser.data.AccentColor
 import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
+import app.tvbrowser.data.RecentItem
 import app.tvbrowser.data.SearchEngine
 import app.tvbrowser.data.TvSearchResult
 import app.tvbrowser.data.UserSettings
@@ -73,7 +79,9 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val suggestions by viewModel.suggestions.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
+    val context = LocalContext.current
     var showInlineKeyboard by remember { mutableStateOf(false) }
+    var isPinMode by remember { mutableStateOf(false) }
     var showProfileDrawer by remember { mutableStateOf(false) }
     var queryBuffer by remember { mutableStateOf("") }
 
@@ -99,6 +107,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
             incognitoMode = settings.incognitoMode,
             adBlockMatcher = viewModel.adBlockMatcher,
             onPinSite = { url, title -> viewModel.pinSite(url, title) },
+            onVisit = { url, title -> viewModel.recordVisit(url, title) },
             onBlockedRedirect = { url -> viewModel.notifyBlockedRedirect(url) },
             onExitToHome = { viewModel.closeBrowser() }
         )
@@ -176,6 +185,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                         }
                     }
                     InlineTvKeyboard(
+                        goLabel = if (isPinMode) "PIN" else "GO",
                         onKey = { ch ->
                             queryBuffer += ch
                             viewModel.updateQuerySuggestions(queryBuffer)
@@ -192,7 +202,13 @@ fun HomeScreen(viewModel: HomeViewModel) {
                         },
                         onGo = {
                             showInlineKeyboard = false
-                            viewModel.navigateToInput(queryBuffer)
+                            if (isPinMode) {
+                                isPinMode = false
+                                viewModel.pinSite(queryBuffer, null)
+                                queryBuffer = ""
+                            } else {
+                                viewModel.navigateToInput(queryBuffer)
+                            }
                         }
                     )
                 }
@@ -211,11 +227,29 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     onOpenResult = { url -> viewModel.openUrl(url) }
                 )
             } else {
-                PinnedSitesGrid(
-                    pins = pins,
-                    onOpenPin = { pin -> viewModel.openUrl(pin.url) },
-                    onAddPortal = { showInlineKeyboard = true }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PinnedSitesGrid(
+                        pins = pins,
+                        onOpenPin = { pin -> viewModel.openUrl(pin.url, pin.title) },
+                        onAddPortal = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                            if (!clip.isNullOrEmpty() && (clip.startsWith("http://") || clip.startsWith("https://") || clip.contains("."))) {
+                                queryBuffer = clip
+                            }
+                            isPinMode = true
+                            showInlineKeyboard = true
+                        }
+                    )
+                    if (!settings.incognitoMode && settings.recentItems.isNotEmpty()) {
+                        RecentItemsRow(
+                            items = settings.recentItems.take(5),
+                            accentColor = Color(settings.accentColor.hex),
+                            onOpen = { item -> viewModel.openUrl(item.url, item.title) },
+                            onLongPressPin = { item -> viewModel.pinSite(item.url, item.title) }
+                        )
+                    }
+                }
             }
         }
 
@@ -469,8 +503,50 @@ private fun AddTile(onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun InlineTvKeyboard(
+private fun RecentItemsRow(
+    items: List<RecentItem>,
+    accentColor: Color,
+    onOpen: (RecentItem) -> Unit,
+    onLongPressPin: (RecentItem) -> Unit
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(items) { item ->
+            var focused by remember { mutableStateOf(false) }
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .border(
+                        width = if (focused) 2.dp else 1.dp,
+                        color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .onFocusChanged { focused = it.isFocused }
+                    .combinedClickable(
+                        onClick = { onOpen(item) },
+                        onLongClick = { onLongPressPin(item) }
+                    )
+                    .focusable()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = item.title,
+                    color = ThemeTokens.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun InlineTvKeyboard(
+    goLabel: String = "GO",
     onKey: (String) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
@@ -484,7 +560,7 @@ private fun InlineTvKeyboard(
         listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
         listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "DEL"),
         listOf("z", "x", "c", "v", "b", "n", "m", ".", "SPACE"),
-        listOf("CLR", "GO")
+        listOf("CLR", goLabel)
     )
 
     Column(
@@ -498,7 +574,7 @@ private fun InlineTvKeyboard(
             ) {
                 row.forEachIndexed { colIdx, label ->
                     val weight = when (label) {
-                        "GO" -> 4f
+                        goLabel -> 4f
                         "SPACE" -> 2f
                         else -> 1f
                     }
@@ -507,14 +583,14 @@ private fun InlineTvKeyboard(
                     }
                     KeyButton(
                         label = label,
-                        highlighted = label == "GO",
+                        highlighted = label == goLabel,
                         modifier = mod,
                         onClick = {
                             when (label) {
                                 "DEL" -> onBackspace()
                                 "SPACE" -> onKey(" ")
                                 "CLR" -> onClear()
-                                "GO" -> onGo()
+                                goLabel -> onGo()
                                 else -> onKey(label)
                             }
                         }

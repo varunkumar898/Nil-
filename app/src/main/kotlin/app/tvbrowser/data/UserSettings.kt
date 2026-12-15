@@ -38,13 +38,19 @@ enum class SearchEngine(
     STARTPAGE("Startpage", "https://www.startpage.com/do/search?query=%s")
 }
 
+data class RecentItem(
+    val title: String,
+    val url: String
+)
+
 data class UserSettings(
     val theme: BrowserTheme = BrowserTheme.WARM_DARK,
     val accentColor: AccentColor = AccentColor.CHAMPAGNE,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val incognitoMode: Boolean = false,
     val adBlockerEnabled: Boolean = true,
-    val autoCorrectEnabled: Boolean = false
+    val autoCorrectEnabled: Boolean = false,
+    val recentItems: List<RecentItem> = emptyList()
 )
 
 @Singleton
@@ -58,9 +64,18 @@ class SettingsRepository @Inject constructor(
         val INCOGNITO = booleanPreferencesKey("incognito")
         val ADBLOCKER = booleanPreferencesKey("adblocker")
         val AUTOCORRECT = booleanPreferencesKey("autocorrect")
+        val RECENT = stringPreferencesKey("recent_items")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+        val recents = (prefs[Keys.RECENT] ?: "")
+            .split("\n")
+            .filter { it.contains("|") }
+            .map {
+                val parts = it.split("|", limit = 2)
+                RecentItem(parts[0], parts[1])
+            }
+            .take(5)
         UserSettings(
             theme = runCatching {
                 BrowserTheme.valueOf(prefs[Keys.THEME] ?: BrowserTheme.WARM_DARK.name)
@@ -73,8 +88,28 @@ class SettingsRepository @Inject constructor(
             }.getOrDefault(SearchEngine.GOOGLE),
             incognitoMode = prefs[Keys.INCOGNITO] ?: false,
             adBlockerEnabled = prefs[Keys.ADBLOCKER] ?: true,
-            autoCorrectEnabled = prefs[Keys.AUTOCORRECT] ?: false
+            autoCorrectEnabled = prefs[Keys.AUTOCORRECT] ?: false,
+            recentItems = recents
         )
+    }
+
+    suspend fun addRecent(title: String, url: String) {
+        context.dataStore.edit { prefs ->
+            val existing = (prefs[Keys.RECENT] ?: "")
+                .split("\n")
+                .filter { it.contains("|") }
+                .map {
+                    val parts = it.split("|", limit = 2)
+                    RecentItem(parts[0], parts[1])
+                }
+                .filterNot { it.url == url }
+            val updated = (listOf(RecentItem(title.replace("|", " "), url)) + existing).take(5)
+            prefs[Keys.RECENT] = updated.joinToString("\n") { "${it.title}|${it.url}" }
+        }
+    }
+
+    suspend fun clearRecents() {
+        context.dataStore.edit { it.remove(Keys.RECENT) }
     }
 
     suspend fun setTheme(theme: BrowserTheme) {
