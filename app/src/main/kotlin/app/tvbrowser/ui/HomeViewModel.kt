@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.tvbrowser.data.AccentColor
 import app.tvbrowser.data.BrowserTheme
+import app.tvbrowser.data.OtaRelease
+import app.tvbrowser.data.OtaUpdater
 import app.tvbrowser.data.Pin
 import app.tvbrowser.data.PinDao
 import app.tvbrowser.data.SearchEngine
@@ -21,21 +23,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import app.tvbrowser.BuildConfig
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
 import javax.inject.Inject
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val pinDao: PinDao,
     private val settingsRepository: SettingsRepository,
-    private val searchRepository: SearchRepository
+    private val searchRepository: SearchRepository,
+    private val otaUpdater: OtaUpdater
 ) : ViewModel() {
 
     val pins: StateFlow<List<Pin>> = pinDao.observeAll()
@@ -61,6 +59,9 @@ class HomeViewModel @Inject constructor(
     private val _suggestions = MutableStateFlow<List<String>>(emptyList())
     val suggestions: StateFlow<List<String>> = _suggestions.asStateFlow()
 
+    private val _availableUpdate = MutableStateFlow<OtaRelease?>(null)
+    val availableUpdate: StateFlow<OtaRelease?> = _availableUpdate.asStateFlow()
+
     private var suggestJob: Job? = null
 
     private val _statusBanner = MutableStateFlow<String?>(null)
@@ -77,6 +78,7 @@ class HomeViewModel @Inject constructor(
                 )
                 defaults.forEach { pinDao.insert(it) }
             }
+            _availableUpdate.value = otaUpdater.checkForUpdate()
         }
     }
 
@@ -120,25 +122,28 @@ class HomeViewModel @Inject constructor(
     fun checkForOtaUpdate() {
         viewModelScope.launch {
             _statusBanner.value = "Checking for updates..."
-            val msg = withContext(Dispatchers.IO) {
-                runCatching {
-                    val client = OkHttpClient()
-                    val req = Request.Builder()
-                        .url("https://api.github.com/repos/varunkumar898/Nil-/releases/latest")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use "Up to date (v${BuildConfig.VERSION_NAME})"
-                        val tag = JSONObject(resp.body?.string() ?: "{}").optString("tag_name")
-                        if (tag.isNotBlank() && tag.removePrefix("v") != BuildConfig.VERSION_NAME) {
-                            "Update available: $tag"
-                        } else {
-                            "Up to date (v${BuildConfig.VERSION_NAME})"
-                        }
-                    }
-                }.getOrElse { "Update check failed (offline)" }
+            val release = otaUpdater.checkForUpdate()
+            if (release != null) {
+                _availableUpdate.value = release
+                _statusBanner.value = "Update v${release.version} ready"
+            } else {
+                _statusBanner.value = "Up to date (v${BuildConfig.VERSION_NAME})"
             }
-            _statusBanner.value = msg
         }
+    }
+
+    fun installAvailableUpdate() {
+        val release = _availableUpdate.value ?: return
+        viewModelScope.launch {
+            _statusBanner.value = "Downloading v${release.version}..."
+            val ok = otaUpdater.downloadAndInstall(release)
+            if (!ok) _statusBanner.value = "Update download failed"
+            _availableUpdate.value = null
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _availableUpdate.value = null
     }
 
     fun clearSearchResults() {

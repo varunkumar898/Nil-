@@ -77,6 +77,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val searchFallbackUrl by viewModel.searchFallbackUrl.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
     val suggestions by viewModel.suggestions.collectAsState()
+    val availableUpdate by viewModel.availableUpdate.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     val context = LocalContext.current
@@ -265,6 +266,48 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 onCheckUpdate = { viewModel.checkForOtaUpdate() },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
+        }
+
+        availableUpdate?.let { release ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.45f)
+                        .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(16.dp))
+                        .border(2.dp, Color(settings.accentColor.hex), RoundedCornerShape(16.dp))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "Update Available (v${release.version})",
+                        color = Color(settings.accentColor.hex),
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        text = "Install the latest Nil Browser update over the air, or skip and update later from Settings.",
+                        color = ThemeTokens.OnSurface
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DrawerChip(
+                            label = "Update Now",
+                            selected = true,
+                            accentColor = Color(settings.accentColor.hex),
+                            onClick = { viewModel.installAvailableUpdate() }
+                        )
+                        DrawerChip(
+                            label = "Later",
+                            selected = false,
+                            accentColor = Color(settings.accentColor.hex),
+                            onClick = { viewModel.dismissUpdateDialog() }
+                        )
+                    }
+                }
+            }
         }
 
         statusBanner?.let { msg ->
