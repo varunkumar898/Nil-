@@ -113,6 +113,24 @@ class SearchRepository @Inject constructor() {
             }
         }
 
+        // 4. Always provide clean direct TV search cards if APIs returned few results
+        if (results.size < 2) {
+            results.add(
+                TvSearchResult(
+                    title = "YouTube: $trimmed",
+                    url = "https://www.youtube.com/results?search_query=$encoded",
+                    snippet = "Search videos on YouTube"
+                )
+            )
+            results.add(
+                TvSearchResult(
+                    title = "DuckDuckGo: $trimmed",
+                    url = "https://duckduckgo.com/?q=$encoded",
+                    snippet = "Private web search"
+                )
+            )
+        }
+
         results.distinctBy { it.url }.take(8)
     }
 }

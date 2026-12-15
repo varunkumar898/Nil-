@@ -214,16 +214,27 @@ fun WebViewScreen(
                     webView.setOnKeyListener { _, keyCode, event ->
                         lastActivityTick++
                         if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
-                            event.action == KeyEvent.ACTION_DOWN &&
-                            event.isLongPress
+                            event.action == KeyEvent.ACTION_DOWN
                         ) {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
-                            onPinSite(currentUrl, currentTitle)
-                            true
-                        } else {
-                            false
+                            if (event.isLongPress) {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
+                                onPinSite(currentUrl, currentTitle)
+                                return@setOnKeyListener true
+                            }
+                            webView.postDelayed({
+                                webView.evaluateJavascript(
+                                    "(function(){var e=document.activeElement;if(!e)return '0';var t=e.tagName;return (t==='INPUT'||t==='TEXTAREA'||e.isContentEditable)?'1':'0';})();"
+                                ) { res ->
+                                    if (res == "\"1\"") {
+                                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                        imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+                                        showWebKeyboard = true
+                                    }
+                                }
+                            }, 120)
                         }
+                        false
                     }
                     webView.webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
@@ -398,26 +409,54 @@ fun WebViewScreen(
                     onKey = { ch ->
                         val escaped = ch.replace("\\", "\\\\").replace("'", "\\'")
                         webView.evaluateJavascript(
-                            "(function(){var e=document.activeElement;if(e&&'value'in e){e.value+='$escaped';e.dispatchEvent(new Event('input',{bubbles:true}));}})();",
+                            """
+                            (function(){
+                              var e=document.activeElement;
+                              if(!e)return;
+                              var next=(e.value||'')+'$escaped';
+                              var desc=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value')||Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value');
+                              if(desc&&desc.set){desc.set.call(e,next);}else if('value' in e){e.value=next;}
+                              e.dispatchEvent(new Event('input',{bubbles:true}));
+                              e.dispatchEvent(new Event('change',{bubbles:true}));
+                            })();
+                            """.trimIndent(),
                             null
                         )
                     },
                     onBackspace = {
                         webView.evaluateJavascript(
-                            "(function(){var e=document.activeElement;if(e&&'value'in e&&e.value.length>0){e.value=e.value.slice(0,-1);e.dispatchEvent(new Event('input',{bubbles:true}));}})();",
+                            """
+                            (function(){
+                              var e=document.activeElement;
+                              if(!e||!e.value)return;
+                              var next=e.value.slice(0,-1);
+                              var desc=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value')||Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value');
+                              if(desc&&desc.set){desc.set.call(e,next);}else{e.value=next;}
+                              e.dispatchEvent(new Event('input',{bubbles:true}));
+                              e.dispatchEvent(new Event('change',{bubbles:true}));
+                            })();
+                            """.trimIndent(),
                             null
                         )
                     },
                     onClear = {
                         webView.evaluateJavascript(
-                            "(function(){var e=document.activeElement;if(e&&'value'in e){e.value='';e.dispatchEvent(new Event('input',{bubbles:true}));}})();",
+                            """
+                            (function(){
+                              var e=document.activeElement;
+                              if(!e)return;
+                              var desc=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value')||Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value');
+                              if(desc&&desc.set){desc.set.call(e,'');}else if('value' in e){e.value='';}
+                              e.dispatchEvent(new Event('input',{bubbles:true}));
+                            })();
+                            """.trimIndent(),
                             null
                         )
                     },
                     onGo = {
                         showWebKeyboard = false
                         webView.evaluateJavascript(
-                            "(function(){var e=document.activeElement;if(e&&e.form){e.form.submit();}else if(e){e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));}})();",
+                            "(function(){var e=document.activeElement;if(e&&e.form){e.form.submit();}else if(e){e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,which:13,bubbles:true}));e.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',keyCode:13,which:13,bubbles:true}));}})();",
                             null
                         )
                     }
