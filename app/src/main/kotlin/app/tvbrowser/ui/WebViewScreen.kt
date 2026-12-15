@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -112,9 +113,10 @@ fun WebViewScreen(
                     safeBrowsingEnabled = true
                 }
             }
+            val wv = this
             CookieManager.getInstance().apply {
                 setAcceptCookie(!incognitoMode)
-                setAcceptThirdPartyCookies(this@apply, false)
+                setAcceptThirdPartyCookies(wv, false)
             }
         }
     }
