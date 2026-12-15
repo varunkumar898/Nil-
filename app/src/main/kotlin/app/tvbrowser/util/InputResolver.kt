@@ -29,6 +29,15 @@ object InputResolver {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return NavigationTarget.Empty
 
+        if (!trimmed.contains(' ') && !trimmed.contains("://")) {
+            if (localhostRegex.matches(trimmed) || ipv4Regex.matches(trimmed)) {
+                return NavigationTarget.Url("http://$trimmed", isLocalNetwork = true)
+            }
+            if (hostRegex.matches(trimmed)) {
+                return NavigationTarget.Url("https://$trimmed", isLocalNetwork = false)
+            }
+        }
+
         val schemeMatch = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$""").matchEntire(trimmed)
         if (schemeMatch != null) {
             val scheme = schemeMatch.groupValues[1].lowercase()
@@ -40,15 +49,6 @@ object InputResolver {
             val isLocal = isLocalAddress(rest)
             val finalScheme = if (isLocal && scheme == "http") "http" else "https"
             return NavigationTarget.Url("$finalScheme://$rest", isLocalNetwork = isLocal)
-        }
-
-        if (!trimmed.contains(' ')) {
-            if (localhostRegex.matches(trimmed) || ipv4Regex.matches(trimmed)) {
-                return NavigationTarget.Url("http://$trimmed", isLocalNetwork = true)
-            }
-            if (hostRegex.matches(trimmed)) {
-                return NavigationTarget.Url("https://$trimmed", isLocalNetwork = false)
-            }
         }
 
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
