@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -867,7 +868,10 @@ private fun ProfileSettingsDrawer(
         }
 
         Text(text = "Theme", color = ThemeTokens.Muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             BrowserTheme.entries.forEach { theme ->
                 DrawerChip(
                     label = theme.label,
@@ -879,28 +883,37 @@ private fun ProfileSettingsDrawer(
         }
 
         Text(text = "Color", color = ThemeTokens.Muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             AccentColor.entries.forEach { colorOption ->
                 var focused by remember { mutableStateOf(false) }
                 val selected = settings.accentColor == colorOption
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(34.dp)
                         .background(Color(colorOption.hex), CircleShape)
                         .border(
-                            width = if (selected || focused) 3.dp else 1.dp,
-                            color = if (selected || focused) ThemeTokens.OnSurface else Color.Transparent,
+                            width = if (focused) 3.dp else if (selected) 2.dp else 1.dp,
+                            color = when {
+                                focused -> ThemeTokens.OnSurface
+                                selected -> ThemeTokens.Background
+                                else -> ThemeTokens.SurfaceContainerHigh
+                            },
                             shape = CircleShape
                         )
                         .onFocusChanged { focused = it.isFocused }
                         .clickable { onSelectAccent(colorOption) }
-                        .focusable()
                 )
             }
         }
 
         Text(text = "Search Engine", color = ThemeTokens.Muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             SearchEngine.entries.take(4).forEach { engine ->
                 DrawerChip(
                     label = engine.label,
