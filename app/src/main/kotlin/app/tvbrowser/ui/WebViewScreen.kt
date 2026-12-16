@@ -84,6 +84,7 @@ fun WebViewScreen(
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var showUrlBar by remember { mutableStateOf(true) }
     var showWebKeyboard by remember { mutableStateOf(false) }
+    var lastKeyboardDismissTime by remember { mutableLongStateOf(0L) }
     var lastActivityTick by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(lastActivityTick) {
@@ -161,6 +162,7 @@ fun WebViewScreen(
         when {
             showWebKeyboard -> {
                 showWebKeyboard = false
+                lastKeyboardDismissTime = System.currentTimeMillis()
                 webView.evaluateJavascript("document.activeElement && document.activeElement.blur();", null)
             }
             customFullscreenView != null -> {
@@ -225,10 +227,11 @@ fun WebViewScreen(
                                 return@setOnKeyListener true
                             }
                             webView.postDelayed({
+                                if (System.currentTimeMillis() - lastKeyboardDismissTime < 700L) return@postDelayed
                                 webView.evaluateJavascript(
                                     "(function(){var e=document.activeElement;if(!e)return '0';var t=e.tagName;return (t==='INPUT'||t==='TEXTAREA'||e.isContentEditable)?'1':'0';})();"
                                 ) { res ->
-                                    if (res == "\"1\"") {
+                                    if (res == "\"1\"" && System.currentTimeMillis() - lastKeyboardDismissTime >= 700L) {
                                         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                                         imm?.hideSoftInputFromWindow(webView.windowToken, 0)
                                         showWebKeyboard = true

@@ -34,8 +34,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +52,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,6 +132,26 @@ fun HomeScreen(viewModel: HomeViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color(settings.theme.bgHex))
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN &&
+                    (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST ||
+                        ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ASSIST ||
+                        ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_SEARCH)
+                ) {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search")
+                    }
+                    runCatching { voiceLauncher.launch(intent) }
+                        .onFailure { viewModel.showMessage("Voice search not available on this TV") }
+                    true
+                } else {
+                    false
+                }
+            }
     ) {
         if (searchResponse != null && !showInlineKeyboard) {
             OrganicSearchResultsScreen(
@@ -410,55 +433,62 @@ private fun OmnibarButton(
     Row(
         modifier = modifier
             .height(68.dp)
-            .scale(if (focused) 1.01f else 1f)
+            .scale(if (focused || micFocused) 1.01f else 1f)
             .background(bg, RoundedCornerShape(ThemeTokens.CornerRadius))
-            .border(2.dp, borderColor, RoundedCornerShape(ThemeTokens.CornerRadius))
-            .onFocusChanged { focused = it.isFocused }
-            .clickable { onClick() }
-            .focusable()
+            .border(2.dp, if (micFocused) accentColor else borderColor, RoundedCornerShape(ThemeTokens.CornerRadius))
             .padding(start = 24.dp, end = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = queryBuffer.ifEmpty { "Search or enter address" },
-            color = if (queryBuffer.isEmpty()) ThemeTokens.Muted else ThemeTokens.OnSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
-        )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .onFocusChanged { focused = it.isFocused }
+                .clickable { onClick() }
+                .focusable(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = queryBuffer.ifEmpty { "Search or enter address" },
+                color = if (queryBuffer.isEmpty()) ThemeTokens.Muted else ThemeTokens.OnSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
             if (keyboardOpen) {
-                Text(text = "Hide Keys", color = accentColor)
-            }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(
-                        if (micFocused) accentColor.copy(alpha = 0.25f) else Color.Transparent,
-                        CircleShape
-                    )
-                    .border(
-                        width = if (micFocused) 2.dp else 0.dp,
-                        color = if (micFocused) accentColor else Color.Transparent,
-                        shape = CircleShape
-                    )
-                    .onFocusChanged { micFocused = it.isFocused }
-                    .clickable { onMicClick() }
-                    .focusable(),
-                contentAlignment = Alignment.Center
-            ) {
                 Text(
-                    text = "MIC",
+                    text = "Hide Keys",
                     color = accentColor,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelSmall
+                    modifier = Modifier.padding(end = 8.dp)
                 )
             }
+        }
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .background(
+                    if (micFocused) accentColor.copy(alpha = 0.25f) else Color.Transparent,
+                    CircleShape
+                )
+                .border(
+                    width = if (micFocused) 2.dp else 0.dp,
+                    color = if (micFocused) accentColor else Color.Transparent,
+                    shape = CircleShape
+                )
+                .onFocusChanged { micFocused = it.isFocused }
+                .clickable { onMicClick() }
+                .focusable(),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(id = app.tvbrowser.R.drawable.ic_mic),
+                contentDescription = "Voice search",
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
