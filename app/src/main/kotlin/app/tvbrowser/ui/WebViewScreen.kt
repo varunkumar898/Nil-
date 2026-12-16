@@ -84,7 +84,6 @@ fun WebViewScreen(
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var showUrlBar by remember { mutableStateOf(true) }
     var showWebKeyboard by remember { mutableStateOf(false) }
-    var lastKeyboardDismissTime by remember { mutableLongStateOf(0L) }
     var lastActivityTick by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(lastActivityTick) {
@@ -162,7 +161,6 @@ fun WebViewScreen(
         when {
             showWebKeyboard -> {
                 showWebKeyboard = false
-                lastKeyboardDismissTime = System.currentTimeMillis()
                 webView.evaluateJavascript("document.activeElement && document.activeElement.blur();", null)
             }
             customFullscreenView != null -> {
@@ -218,28 +216,16 @@ fun WebViewScreen(
                     webView.setOnKeyListener { _, keyCode, event ->
                         lastActivityTick++
                         if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
-                            event.action == KeyEvent.ACTION_DOWN
+                            event.action == KeyEvent.ACTION_DOWN &&
+                            event.isLongPress
                         ) {
-                            if (event.isLongPress) {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
-                                onPinSite(currentUrl, currentTitle)
-                                return@setOnKeyListener true
-                            }
-                            webView.postDelayed({
-                                if (System.currentTimeMillis() - lastKeyboardDismissTime < 700L) return@postDelayed
-                                webView.evaluateJavascript(
-                                    "(function(){var e=document.activeElement;if(!e)return '0';var t=e.tagName;return (t==='INPUT'||t==='TEXTAREA'||e.isContentEditable)?'1':'0';})();"
-                                ) { res ->
-                                    if (res == "\"1\"" && System.currentTimeMillis() - lastKeyboardDismissTime >= 700L) {
-                                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                                        imm?.hideSoftInputFromWindow(webView.windowToken, 0)
-                                        showWebKeyboard = true
-                                    }
-                                }
-                            }, 120)
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
+                            onPinSite(currentUrl, currentTitle)
+                            true
+                        } else {
+                            false
                         }
-                        false
                     }
                     webView.webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
@@ -400,6 +386,7 @@ fun WebViewScreen(
                     color = ThemeTokens.OnSurface,
                     maxLines = 1
                 )
+                BrowserBarButton("Keys") { showWebKeyboard = !showWebKeyboard }
                 BrowserBarButton("Pin") { onPinSite(currentUrl, currentTitle) }
                 BrowserBarButton("Home", highlighted = true) { onExitToHome() }
             }
@@ -409,9 +396,11 @@ fun WebViewScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(ThemeTokens.Background.copy(alpha = 0.96f))
-                    .padding(horizontal = 32.dp, vertical = 16.dp)
+                    .padding(bottom = 28.dp)
+                    .fillMaxWidth(0.72f)
+                    .background(ThemeTokens.SurfaceContainerLow.copy(alpha = 0.96f), RoundedCornerShape(20.dp))
+                    .border(2.dp, ThemeTokens.FocusBorder.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                    .padding(16.dp)
             ) {
                 InlineTvKeyboard(
                     goLabel = "GO",

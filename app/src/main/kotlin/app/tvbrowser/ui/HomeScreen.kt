@@ -199,7 +199,46 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 }
             )
 
-            if (showInlineKeyboard) {
+            if (!settings.incognitoMode) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PinnedSitesGrid(
+                        pins = pins,
+                        onOpenPin = { pin -> viewModel.openUrl(pin.url, pin.title) },
+                        onAddPortal = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                            if (!clip.isNullOrEmpty() && (clip.startsWith("http://") || clip.startsWith("https://") || clip.contains("."))) {
+                                queryBuffer = clip
+                            }
+                            isPinMode = true
+                            showInlineKeyboard = true
+                        }
+                    )
+                    if (settings.recentItems.isNotEmpty()) {
+                        RecentItemsRow(
+                            items = settings.recentItems.take(5),
+                            accentColor = Color(settings.accentColor.hex),
+                            onOpen = { item -> viewModel.openUrl(item.url, item.title) },
+                            onLongPressPin = { item -> viewModel.pinSite(item.url, item.title) }
+                        )
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(1.dp))
+            }
+        }
+        }
+
+        if (showInlineKeyboard) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 28.dp)
+                    .fillMaxWidth(0.72f)
+                    .background(ThemeTokens.SurfaceContainerLow.copy(alpha = 0.96f), RoundedCornerShape(20.dp))
+                    .border(2.dp, Color(settings.accentColor.hex).copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                    .padding(16.dp)
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (suggestions.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -245,41 +284,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                         }
                     )
                 }
-            } else if (isSearching) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(160.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(text = "Searching...", color = Color(settings.accentColor.hex))
-                }
-            } else if (!settings.incognitoMode) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PinnedSitesGrid(
-                        pins = pins,
-                        onOpenPin = { pin -> viewModel.openUrl(pin.url, pin.title) },
-                        onAddPortal = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-                            if (!clip.isNullOrEmpty() && (clip.startsWith("http://") || clip.startsWith("https://") || clip.contains("."))) {
-                                queryBuffer = clip
-                            }
-                            isPinMode = true
-                            showInlineKeyboard = true
-                        }
-                    )
-                    if (settings.recentItems.isNotEmpty()) {
-                        RecentItemsRow(
-                            items = settings.recentItems.take(5),
-                            accentColor = Color(settings.accentColor.hex),
-                            onOpen = { item -> viewModel.openUrl(item.url, item.title) },
-                            onLongPressPin = { item -> viewModel.pinSite(item.url, item.title) }
-                        )
-                    }
-                }
-            } else {
-                Spacer(modifier = Modifier.height(1.dp))
             }
-        }
         }
 
         if (showProfileDrawer) {
