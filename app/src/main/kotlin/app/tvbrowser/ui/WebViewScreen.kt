@@ -95,11 +95,10 @@ fun WebViewScreen(
     val webView = remember {
         object : WebView(context) {
             override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-                // Suppress default Android keyboard; use Nil Browser's custom TV keyboard instead
+                // Suppress default Android keyboard so it never blocks TV browsing
                 post {
                     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.hideSoftInputFromWindow(windowToken, 0)
-                    showWebKeyboard = true
                 }
                 return null
             }
@@ -160,7 +159,10 @@ fun WebViewScreen(
 
     BackHandler {
         when {
-            showWebKeyboard -> showWebKeyboard = false
+            showWebKeyboard -> {
+                showWebKeyboard = false
+                webView.evaluateJavascript("document.activeElement && document.activeElement.blur();", null)
+            }
             customFullscreenView != null -> {
                 customViewCallback?.onCustomViewHidden()
                 customFullscreenView = null
@@ -460,7 +462,18 @@ fun WebViewScreen(
                     onGo = {
                         showWebKeyboard = false
                         webView.evaluateJavascript(
-                            "(function(){var e=document.activeElement;if(e&&e.form){e.form.submit();}else if(e){e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,which:13,bubbles:true}));e.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',keyCode:13,which:13,bubbles:true}));}})();",
+                            """
+                            (function(){
+                              var e=document.activeElement;
+                              if(e&&e.form){e.form.submit();}
+                              else{
+                                var btn=document.querySelector('#search-icon-legacy, button[type="submit"], [aria-label="Search"]');
+                                if(btn){btn.click();}
+                                else if(e){e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,which:13,bubbles:true}));}
+                              }
+                              if(e&&e.blur)e.blur();
+                            })();
+                            """.trimIndent(),
                             null
                         )
                     }
