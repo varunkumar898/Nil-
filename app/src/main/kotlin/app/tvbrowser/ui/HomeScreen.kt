@@ -155,33 +155,25 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 onOpenProfile = { showProfileDrawer = true }
             )
 
-            // Center Omnibar + Mic button (opens keyboard inline on OK)
-            Row(
+            // Center Omnibar with inline Mic button inside the bar
+            OmnibarButton(
+                queryBuffer = queryBuffer,
+                keyboardOpen = showInlineKeyboard,
+                accentColor = Color(settings.accentColor.hex),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OmnibarButton(
-                    queryBuffer = queryBuffer,
-                    keyboardOpen = showInlineKeyboard,
-                    modifier = Modifier.weight(1f),
-                    onClick = { showInlineKeyboard = !showInlineKeyboard }
-                )
-                MicButton(
-                    accentColor = Color(settings.accentColor.hex),
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(
-                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                            )
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search")
-                        }
-                        runCatching { voiceLauncher.launch(intent) }
-                            .onFailure { viewModel.showMessage("Voice search not available on this TV") }
+                onClick = { showInlineKeyboard = !showInlineKeyboard },
+                onMicClick = {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                        )
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search")
                     }
-                )
-            }
+                    runCatching { voiceLauncher.launch(intent) }
+                        .onFailure { viewModel.showMessage("Voice search not available on this TV") }
+                }
+            )
 
             if (showInlineKeyboard) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -236,7 +228,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 ) {
                     Text(text = "Searching...", color = Color(settings.accentColor.hex))
                 }
-            } else {
+            } else if (!settings.incognitoMode) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PinnedSitesGrid(
                         pins = pins,
@@ -251,7 +243,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                             showInlineKeyboard = true
                         }
                     )
-                    if (!settings.incognitoMode && settings.recentItems.isNotEmpty()) {
+                    if (settings.recentItems.isNotEmpty()) {
                         RecentItemsRow(
                             items = settings.recentItems.take(5),
                             accentColor = Color(settings.accentColor.hex),
@@ -260,6 +252,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
                         )
                     }
                 }
+            } else {
+                Spacer(modifier = Modifier.height(1.dp))
             }
         }
         }
@@ -402,23 +396,26 @@ private fun TopStatusBar(
 private fun OmnibarButton(
     queryBuffer: String,
     keyboardOpen: Boolean,
+    accentColor: Color,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onMicClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    var micFocused by remember { mutableStateOf(false) }
     val bg = if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid
-    val borderColor = if (focused) ThemeTokens.FocusBorder else ThemeTokens.SurfaceContainerHigh
+    val borderColor = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh
 
     Row(
         modifier = modifier
-            .height(72.dp)
-            .scale(if (focused) 1.02f else 1f)
+            .height(68.dp)
+            .scale(if (focused) 1.01f else 1f)
             .background(bg, RoundedCornerShape(ThemeTokens.CornerRadius))
             .border(2.dp, borderColor, RoundedCornerShape(ThemeTokens.CornerRadius))
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
             .focusable()
-            .padding(horizontal = 24.dp),
+            .padding(start = 24.dp, end = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -427,43 +424,41 @@ private fun OmnibarButton(
             color = if (queryBuffer.isEmpty()) ThemeTokens.Muted else ThemeTokens.OnSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyMedium
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
         )
-        if (keyboardOpen) {
-            Text(text = "Hide Keys", color = ThemeTokens.Primary)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (keyboardOpen) {
+                Text(text = "Hide Keys", color = accentColor)
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(
+                        if (micFocused) accentColor.copy(alpha = 0.25f) else Color.Transparent,
+                        CircleShape
+                    )
+                    .border(
+                        width = if (micFocused) 2.dp else 0.dp,
+                        color = if (micFocused) accentColor else Color.Transparent,
+                        shape = CircleShape
+                    )
+                    .onFocusChanged { micFocused = it.isFocused }
+                    .clickable { onMicClick() }
+                    .focusable(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "MIC",
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
         }
-    }
-}
-
-@Composable
-private fun MicButton(
-    accentColor: Color,
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier = Modifier
-            .size(72.dp)
-            .scale(if (focused) ThemeTokens.FocusScale else 1f)
-            .background(
-                if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid,
-                RoundedCornerShape(ThemeTokens.CornerRadius)
-            )
-            .border(
-                width = 2.dp,
-                color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
-                shape = RoundedCornerShape(ThemeTokens.CornerRadius)
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable { onClick() }
-            .focusable(),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = "MIC",
-            color = accentColor,
-            fontWeight = FontWeight.Bold
-        )
     }
 }
 
@@ -867,6 +862,9 @@ private fun ProfileSettingsDrawer(
         DrawerToggleRow("Ad Blocker", settings.adBlockerEnabled, onToggleAdBlocker)
         DrawerToggleRow("Auto-Correct", settings.autoCorrectEnabled, onToggleAutoCorrect)
         DrawerToggleRow("Incognito", settings.incognitoMode, onToggleIncognito)
+        if (pendingUpdateVersion != null) {
+            DrawerToggleRow("Update v$pendingUpdateVersion", true, onCheckUpdate)
+        }
 
         Text(text = "Theme", color = ThemeTokens.Muted)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -912,13 +910,6 @@ private fun ProfileSettingsDrawer(
                 )
             }
         }
-
-        DrawerChip(
-            label = if (pendingUpdateVersion != null) "Auto-Update: Install v$pendingUpdateVersion" else "Auto-Update: Check Now",
-            selected = pendingUpdateVersion != null,
-            accentColor = accent,
-            onClick = onCheckUpdate
-        )
     }
 }
 

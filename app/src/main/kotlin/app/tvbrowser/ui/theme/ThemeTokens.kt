@@ -29,8 +29,8 @@ object ThemeTokens {
     val BodySize = 16.sp
     val SmallLabelSize = 14.sp
 
-    // Layout tokens
-    val OverscanMargin = 80.dp // 5rem approx for 1080p
+    // Layout tokens (compact TV overscan so UI fills the full screen)
+    val OverscanMargin = 24.dp
     val SpacingStep = 8.dp
     val CornerRadius = 16.dp // conflict noted in DECISIONS.md
     val FocusScale = 1.05f
