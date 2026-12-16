@@ -17,6 +17,11 @@ data class TvSearchResult(
     val snippet: String
 )
 
+data class TvSearchResponse(
+    val query: String,
+    val results: List<TvSearchResult>
+)
+
 @Singleton
 class SearchRepository @Inject constructor() {
 
@@ -31,7 +36,7 @@ class SearchRepository @Inject constructor() {
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         runCatching {
             val req = Request.Builder()
-                .url("https://duckduckgo.com/ac/?q=$encoded&type=list")
+                .url("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=5&format=json")
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: return@withContext emptyList()
@@ -44,93 +49,81 @@ class SearchRepository @Inject constructor() {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun search(query: String): List<TvSearchResult> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String): TvSearchResponse = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext emptyList()
+        if (trimmed.isEmpty()) return@withContext TvSearchResponse(trimmed, emptyList())
 
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val results = mutableListOf<TvSearchResult>()
 
-        // 1. Direct site shortcut if it looks like a well-known brand query
+        // 1. Direct official website resolution
         val slug = trimmed.lowercase().replace(" ", "")
-        if (slug in setOf("youtube", "wikipedia", "archive", "reddit", "github")) {
-            val tld = if (slug == "wikipedia" || slug == "archive") "org" else "com"
+        if (slug.matches(Regex("[a-z0-9-]+"))) {
+            val tld = if (slug in setOf("wikipedia", "archive", "mozilla")) "org" else "com"
             results.add(
                 TvSearchResult(
                     title = "${trimmed.replaceFirstChar { it.uppercase() }} Official",
                     url = "https://www.$slug.$tld",
-                    snippet = "Open $slug.$tld directly"
+                    snippet = "Open $slug.$tld directly in Nil Browser."
                 )
             )
         }
 
-        // 2. DuckDuckGo Instant Answer API (HTTPS, zero cookies)
+        // 2. Wikipedia OpenSearch (direct article URLs + summaries, zero ads)
         runCatching {
             val req = Request.Builder()
-                .url("https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1")
+                .url("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=6&format=json")
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: return@use
-                val json = JSONObject(body)
-                val abstractUrl = json.optString("AbstractURL")
-                val abstractText = json.optString("AbstractText")
-                val heading = json.optString("Heading")
-                if (abstractUrl.startsWith("https://") && heading.isNotBlank()) {
-                    results.add(TvSearchResult(heading, abstractUrl, abstractText))
-                }
-                val related = json.optJSONArray("RelatedTopics") ?: JSONArray()
-                for (i in 0 until minOf(related.length(), 6)) {
-                    val obj = related.optJSONObject(i) ?: continue
-                    val firstUrl = obj.optString("FirstURL")
-                    val text = obj.optString("Text")
-                    if (firstUrl.startsWith("https://") && text.isNotBlank()) {
-                        val title = text.substringBefore(" - ").take(60)
-                        results.add(TvSearchResult(title, firstUrl, text))
+                val arr = JSONArray(body)
+                val titles = arr.optJSONArray(1) ?: JSONArray()
+                val descs = arr.optJSONArray(2) ?: JSONArray()
+                val urls = arr.optJSONArray(3) ?: JSONArray()
+                for (i in 0 until minOf(titles.length(), urls.length())) {
+                    val t = titles.optString(i)
+                    val d = descs.optString(i)
+                    val u = urls.optString(i)
+                    if (u.startsWith("https://") && results.none { it.url == u }) {
+                        results.add(
+                            TvSearchResult(
+                                title = t,
+                                url = u,
+                                snippet = d.ifBlank { "Wikipedia reference for $t." }
+                            )
+                        )
                     }
                 }
             }
         }
 
-        // 3. Wikipedia OpenSearch fallback/supplement
-        if (results.size < 4) {
-            runCatching {
-                val req = Request.Builder()
-                    .url("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=6&format=json")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string() ?: return@use
-                    val arr = JSONArray(body)
-                    val titles = arr.optJSONArray(1) ?: JSONArray()
-                    val urls = arr.optJSONArray(3) ?: JSONArray()
-                    for (i in 0 until minOf(titles.length(), urls.length())) {
-                        val t = titles.optString(i)
-                        val u = urls.optString(i)
-                        if (u.startsWith("https://") && results.none { it.url == u }) {
-                            results.add(TvSearchResult(t, u, "Wikipedia article"))
-                        }
-                    }
-                }
+        // 3. Direct destination cards (YouTube, Reddit, GitHub, Archive) — never DuckDuckGo web pages
+        val directSites = listOf(
+            TvSearchResult(
+                title = "$trimmed — YouTube",
+                url = "https://www.youtube.com/results?search_query=$encoded",
+                snippet = "Watch videos for $trimmed on YouTube."
+            ),
+            TvSearchResult(
+                title = "$trimmed — Reddit",
+                url = "https://www.reddit.com/search/?q=$encoded",
+                snippet = "Community posts and discussions on $trimmed."
+            ),
+            TvSearchResult(
+                title = "$trimmed — Archive.org",
+                url = "https://archive.org/search?query=$encoded",
+                snippet = "Free media and web archives for $trimmed."
+            )
+        )
+        directSites.forEach { item ->
+            if (results.size < 6 && results.none { it.url == item.url }) {
+                results.add(item)
             }
         }
 
-        // 4. Always provide clean direct TV search cards if APIs returned few results
-        if (results.size < 2) {
-            results.add(
-                TvSearchResult(
-                    title = "YouTube: $trimmed",
-                    url = "https://www.youtube.com/results?search_query=$encoded",
-                    snippet = "Search videos on YouTube"
-                )
-            )
-            results.add(
-                TvSearchResult(
-                    title = "DuckDuckGo: $trimmed",
-                    url = "https://duckduckgo.com/?q=$encoded",
-                    snippet = "Private web search"
-                )
-            )
-        }
-
-        results.distinctBy { it.url }.take(8)
+        TvSearchResponse(
+            query = trimmed,
+            results = results.distinctBy { it.url }.take(6)
+        )
     }
 }

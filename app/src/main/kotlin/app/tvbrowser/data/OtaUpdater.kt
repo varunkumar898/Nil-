@@ -18,7 +18,8 @@ import javax.inject.Singleton
 
 data class OtaRelease(
     val version: String,
-    val apkUrl: String
+    val apkUrl: String,
+    val changelog: String = ""
 )
 
 @Singleton
@@ -40,6 +41,7 @@ class OtaUpdater @Inject constructor(
                 val json = JSONObject(resp.body?.string() ?: return@withContext null)
                 val tag = json.optString("tag_name").removePrefix("v")
                 if (tag.isBlank() || tag == BuildConfig.VERSION_NAME) return@withContext null
+                val bodyNotes = json.optString("body").trim()
                 val assets = json.optJSONArray("assets") ?: JSONArray()
                 var apkUrl = ""
                 for (i in 0 until assets.length()) {
@@ -50,7 +52,11 @@ class OtaUpdater @Inject constructor(
                         break
                     }
                 }
-                if (apkUrl.isEmpty()) null else OtaRelease(version = tag, apkUrl = apkUrl)
+                if (apkUrl.isEmpty()) null else OtaRelease(
+                    version = tag,
+                    apkUrl = apkUrl,
+                    changelog = bodyNotes.ifBlank { "Performance, Nil Search, and TV remote improvements." }
+                )
             }
         }.getOrNull()
     }

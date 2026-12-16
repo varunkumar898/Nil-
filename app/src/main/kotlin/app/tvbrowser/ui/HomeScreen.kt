@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -59,6 +58,7 @@ import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
 import app.tvbrowser.data.RecentItem
 import app.tvbrowser.data.SearchEngine
+import app.tvbrowser.data.TvSearchResponse
 import app.tvbrowser.data.TvSearchResult
 import app.tvbrowser.data.UserSettings
 import app.tvbrowser.ui.theme.ThemeTokens
@@ -73,11 +73,12 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val pins by viewModel.pins.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val activeUrl by viewModel.activeUrl.collectAsState()
-    val searchResults by viewModel.searchResults.collectAsState()
+    val searchResponse by viewModel.searchResponse.collectAsState()
     val searchFallbackUrl by viewModel.searchFallbackUrl.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
     val suggestions by viewModel.suggestions.collectAsState()
     val availableUpdate by viewModel.availableUpdate.collectAsState()
+    val pendingSettingsUpdate by viewModel.pendingSettingsUpdate.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     val context = LocalContext.current
@@ -115,11 +116,11 @@ fun HomeScreen(viewModel: HomeViewModel) {
         return
     }
 
-    BackHandler(enabled = showProfileDrawer || showInlineKeyboard || searchResults != null) {
+    BackHandler(enabled = showProfileDrawer || showInlineKeyboard || searchResponse != null) {
         when {
             showProfileDrawer -> showProfileDrawer = false
             showInlineKeyboard -> showInlineKeyboard = false
-            searchResults != null -> viewModel.clearSearchResults()
+            searchResponse != null -> viewModel.clearSearchResults()
         }
     }
 
@@ -128,12 +129,27 @@ fun HomeScreen(viewModel: HomeViewModel) {
             .fillMaxSize()
             .background(Color(settings.theme.bgHex))
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(ThemeTokens.OverscanMargin),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        if (searchResponse != null && !showInlineKeyboard) {
+            OrganicSearchResultsScreen(
+                response = searchResponse!!,
+                bgColor = Color(settings.theme.bgHex),
+                accentColor = Color(settings.accentColor.hex),
+                onEditSearch = {
+                    queryBuffer = searchResponse!!.query
+                    viewModel.clearSearchResults()
+                    showInlineKeyboard = true
+                },
+                onOpenResult = { url, title -> viewModel.openUrl(url, title) },
+                onOpenProfile = { showProfileDrawer = true },
+                onBackHome = { viewModel.clearSearchResults() }
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(ThemeTokens.OverscanMargin),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
             TopStatusBar(
                 incognitoMode = settings.incognitoMode,
                 onOpenProfile = { showProfileDrawer = true }
@@ -220,13 +236,6 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 ) {
                     Text(text = "Searching...", color = Color(settings.accentColor.hex))
                 }
-            } else if (searchResults != null) {
-                ThemedSearchResults(
-                    results = searchResults!!,
-                    accentColor = Color(settings.accentColor.hex),
-                    fallbackUrl = searchFallbackUrl,
-                    onOpenResult = { url -> viewModel.openUrl(url) }
-                )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PinnedSitesGrid(
@@ -253,6 +262,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 }
             }
         }
+        }
 
         if (showProfileDrawer) {
             ProfileSettingsDrawer(
@@ -263,7 +273,11 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 onSelectTheme = { viewModel.setTheme(it) },
                 onSelectAccent = { viewModel.setAccentColor(it) },
                 onSelectEngine = { viewModel.setSearchEngine(it) },
-                onCheckUpdate = { viewModel.checkForOtaUpdate() },
+                pendingUpdateVersion = pendingSettingsUpdate?.version,
+                onCheckUpdate = {
+                    if (pendingSettingsUpdate != null) viewModel.installAvailableUpdate()
+                    else viewModel.checkForOtaUpdate()
+                },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
@@ -284,13 +298,15 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
-                        text = "Update Available (v${release.version})",
+                        text = "What's new in v${release.version}",
                         color = Color(settings.accentColor.hex),
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        text = "Install the latest Nil Browser update over the air, or skip and update later from Settings.",
-                        color = ThemeTokens.OnSurface
+                        text = release.changelog.ifBlank { "Nil Search direct TV grid, 5s auto-hiding Web bar, and TV remote improvements." },
+                        color = ThemeTokens.OnSurface,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         DrawerChip(
@@ -300,7 +316,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                             onClick = { viewModel.installAvailableUpdate() }
                         )
                         DrawerChip(
-                            label = "Later",
+                            label = "Remind Me Later",
                             selected = false,
                             accentColor = Color(settings.accentColor.hex),
                             onClick = { viewModel.dismissUpdateDialog() }
@@ -678,62 +694,148 @@ private fun KeyButton(
 }
 
 @Composable
-private fun ThemedSearchResults(
-    results: List<TvSearchResult>,
+private fun OrganicSearchResultsScreen(
+    response: TvSearchResponse,
+    bgColor: Color,
     accentColor: Color,
-    fallbackUrl: String?,
-    onOpenResult: (String) -> Unit
+    onEditSearch: () -> Unit,
+    onOpenResult: (String, String) -> Unit,
+    onOpenProfile: () -> Unit,
+    onBackHome: () -> Unit
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = Modifier.fillMaxWidth().height(210.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    val visibleResults = response.results.take(6)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .padding(horizontal = 48.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        items(results) { item ->
-            var focused by remember { mutableStateOf(false) }
-            Column(
+        // Header: Brand + Persistent Searchbar + Home
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(accentColor, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = "N", color = ThemeTokens.Background, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "Nil Search",
+                    color = ThemeTokens.OnSurface,
+                    style = MaterialTheme.typography.headlineMedium
+                )
+            }
+
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerMid,
-                        RoundedCornerShape(12.dp)
-                    )
-                    .border(
-                        width = if (focused) 2.dp else 1.dp,
-                        color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    .onFocusChanged { focused = it.isFocused }
-                    .clickable { onOpenResult(item.url) }
+                    .weight(1f)
+                    .background(ThemeTokens.SurfaceContainerMid, RoundedCornerShape(24.dp))
+                    .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                    .clickable { onEditSearch() }
                     .focusable()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Text(
-                    text = item.title,
-                    color = accentColor,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = InputResolver.formatDisplayUrl(item.url),
-                    color = ThemeTokens.Muted,
+                    text = response.query,
+                    color = ThemeTokens.OnSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            DrawerChip(
+                label = "Home",
+                selected = false,
+                accentColor = accentColor,
+                onClick = onBackHome
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(ThemeTokens.PrimaryContainer, CircleShape)
+                    .clickable { onOpenProfile() }
+                    .focusable(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = "P", color = ThemeTokens.Background, fontWeight = FontWeight.Bold)
+            }
         }
-        if (fallbackUrl != null) {
-            item {
-                DrawerChip(
-                    label = "Open full web results",
-                    selected = false,
+
+        // Full-Width 2-Column TV Grid (No scrollbar, 5-button D-pad navigable)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            userScrollEnabled = false
+        ) {
+            items(visibleResults) { item ->
+                OrganicResultCard(
+                    item = item,
                     accentColor = accentColor,
-                    onClick = { onOpenResult(fallbackUrl) }
+                    onClick = { onOpenResult(item.url, item.title) }
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OrganicResultCard(
+    item: TvSearchResult,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerLow,
+                RoundedCornerShape(16.dp)
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable { onClick() }
+            .focusable()
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = InputResolver.formatDisplayUrl(item.url),
+            color = ThemeTokens.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = item.title,
+            color = accentColor,
+            style = MaterialTheme.typography.headlineMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = item.snippet,
+            color = ThemeTokens.OnSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -746,6 +848,7 @@ private fun ProfileSettingsDrawer(
     onSelectTheme: (BrowserTheme) -> Unit,
     onSelectAccent: (AccentColor) -> Unit,
     onSelectEngine: (SearchEngine) -> Unit,
+    pendingUpdateVersion: String?,
     onCheckUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -811,8 +914,8 @@ private fun ProfileSettingsDrawer(
         }
 
         DrawerChip(
-            label = "Check for OTA Update",
-            selected = false,
+            label = if (pendingUpdateVersion != null) "Auto-Update: Install v$pendingUpdateVersion" else "Auto-Update: Check Now",
+            selected = pendingUpdateVersion != null,
             accentColor = accent,
             onClick = onCheckUpdate
         )

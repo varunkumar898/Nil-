@@ -88,7 +88,7 @@ fun WebViewScreen(
 
     LaunchedEffect(lastActivityTick) {
         showUrlBar = true
-        delay(3500)
+        delay(5000)
         showUrlBar = false
     }
 
@@ -380,19 +380,23 @@ fun WebViewScreen(
             visible = showUrlBar && sslErrorMessage == null && customFullscreenView == null,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp)
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .background(ThemeTokens.SurfaceContainerLow.copy(alpha = 0.92f), RoundedCornerShape(12.dp))
-                    .border(1.dp, ThemeTokens.FocusBorder.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                    .background(ThemeTokens.SurfaceContainerLow.copy(alpha = 0.94f), RoundedCornerShape(14.dp))
+                    .border(1.dp, ThemeTokens.FocusBorder.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = InputResolver.formatDisplayUrl(currentUrl),
                     color = ThemeTokens.OnSurface,
                     maxLines = 1
                 )
+                BrowserBarButton("Pin") { onPinSite(currentUrl, currentTitle) }
+                BrowserBarButton("Home", highlighted = true) { onExitToHome() }
             }
         }
 

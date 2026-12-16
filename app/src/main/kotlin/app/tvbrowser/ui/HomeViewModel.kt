@@ -11,7 +11,7 @@ import app.tvbrowser.data.PinDao
 import app.tvbrowser.data.SearchEngine
 import app.tvbrowser.data.SearchRepository
 import app.tvbrowser.data.SettingsRepository
-import app.tvbrowser.data.TvSearchResult
+import app.tvbrowser.data.TvSearchResponse
 import app.tvbrowser.data.UserSettings
 import app.tvbrowser.util.AdBlockMatcher
 import app.tvbrowser.util.InputResolver
@@ -47,8 +47,8 @@ class HomeViewModel @Inject constructor(
     private val _activeUrl = MutableStateFlow<String?>(null)
     val activeUrl: StateFlow<String?> = _activeUrl.asStateFlow()
 
-    private val _searchResults = MutableStateFlow<List<TvSearchResult>?>(null)
-    val searchResults: StateFlow<List<TvSearchResult>?> = _searchResults.asStateFlow()
+    private val _searchResponse = MutableStateFlow<TvSearchResponse?>(null)
+    val searchResponse: StateFlow<TvSearchResponse?> = _searchResponse.asStateFlow()
 
     private val _searchFallbackUrl = MutableStateFlow<String?>(null)
     val searchFallbackUrl: StateFlow<String?> = _searchFallbackUrl.asStateFlow()
@@ -61,6 +61,9 @@ class HomeViewModel @Inject constructor(
 
     private val _availableUpdate = MutableStateFlow<OtaRelease?>(null)
     val availableUpdate: StateFlow<OtaRelease?> = _availableUpdate.asStateFlow()
+
+    private val _pendingSettingsUpdate = MutableStateFlow<OtaRelease?>(null)
+    val pendingSettingsUpdate: StateFlow<OtaRelease?> = _pendingSettingsUpdate.asStateFlow()
 
     private var suggestJob: Job? = null
 
@@ -78,7 +81,9 @@ class HomeViewModel @Inject constructor(
                 )
                 defaults.forEach { pinDao.insert(it) }
             }
-            _availableUpdate.value = otaUpdater.checkForUpdate()
+            val found = otaUpdater.checkForUpdate()
+            _availableUpdate.value = found
+            _pendingSettingsUpdate.value = found
         }
     }
 
@@ -92,12 +97,12 @@ class HomeViewModel @Inject constructor(
                 _searchFallbackUrl.value = target.searchUrl
                 _isSearching.value = true
                 viewModelScope.launch {
-                    val results = searchRepository.search(target.query)
+                    val response = searchRepository.search(target.query)
                     _isSearching.value = false
-                    if (results.isEmpty()) {
+                    if (response.results.isEmpty()) {
                         _activeUrl.value = target.searchUrl
                     } else {
-                        _searchResults.value = results
+                        _searchResponse.value = response
                     }
                 }
             }
@@ -125,6 +130,7 @@ class HomeViewModel @Inject constructor(
             val release = otaUpdater.checkForUpdate()
             if (release != null) {
                 _availableUpdate.value = release
+                _pendingSettingsUpdate.value = release
                 _statusBanner.value = "Update v${release.version} ready"
             } else {
                 _statusBanner.value = "Up to date (v${BuildConfig.VERSION_NAME})"
@@ -133,7 +139,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun installAvailableUpdate() {
-        val release = _availableUpdate.value ?: return
+        val release = _availableUpdate.value ?: _pendingSettingsUpdate.value ?: return
         viewModelScope.launch {
             _statusBanner.value = "Downloading v${release.version}..."
             val ok = otaUpdater.downloadAndInstall(release)
@@ -143,16 +149,17 @@ class HomeViewModel @Inject constructor(
     }
 
     fun dismissUpdateDialog() {
+        // Keep in Settings Auto-Update panel after dismissing the startup popup
         _availableUpdate.value = null
     }
 
     fun clearSearchResults() {
-        _searchResults.value = null
+        _searchResponse.value = null
         _searchFallbackUrl.value = null
     }
 
     fun openUrl(url: String, title: String? = null) {
-        _searchResults.value = null
+        _searchResponse.value = null
         _activeUrl.value = url
         if (!settings.value.incognitoMode) {
             val label = title?.takeIf { it.isNotBlank() }
