@@ -793,8 +793,7 @@ private fun OrganicSearchResultsScreen(
                 modifier = Modifier
                     .size(38.dp)
                     .background(ThemeTokens.PrimaryContainer, CircleShape)
-                    .clickable { onOpenProfile() }
-                    .focusable(),
+                    .clickable { onOpenProfile() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(text = "P", color = ThemeTokens.Background, fontWeight = FontWeight.Bold)
