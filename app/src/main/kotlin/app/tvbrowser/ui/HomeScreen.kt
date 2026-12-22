@@ -56,6 +56,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.tvbrowser.data.AccentColor
 import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
@@ -306,19 +308,21 @@ fun HomeScreen(viewModel: HomeViewModel) {
         }
 
         availableUpdate?.let { release ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f)),
-                contentAlignment = Alignment.Center
+            val updateBtnFocus = remember { FocusRequester() }
+            LaunchedEffect(release.version) {
+                updateBtnFocus.requestFocus()
+            }
+            Dialog(
+                onDismissRequest = { viewModel.dismissUpdateDialog() },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth(0.45f)
-                        .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(16.dp))
-                        .border(2.dp, Color(settings.accentColor.hex), RoundedCornerShape(16.dp))
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .fillMaxWidth(0.55f)
+                        .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(20.dp))
+                        .border(2.dp, Color(settings.accentColor.hex), RoundedCornerShape(20.dp))
+                        .padding(28.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
                         text = "What's new in v${release.version}",
@@ -326,16 +330,20 @@ fun HomeScreen(viewModel: HomeViewModel) {
                         style = MaterialTheme.typography.headlineMedium
                     )
                     Text(
-                        text = release.changelog.ifBlank { "Nil Search direct TV grid, 5s auto-hiding Web bar, and TV remote improvements." },
+                        text = release.changelog.ifBlank { "Nil Search capsules, desktop WebView mode, and TV remote improvements." },
                         color = ThemeTokens.OnSurface,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.focusGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         DrawerChip(
                             label = "Update Now",
                             selected = true,
                             accentColor = Color(settings.accentColor.hex),
+                            modifier = Modifier.focusRequester(updateBtnFocus),
                             onClick = { viewModel.installAvailableUpdate() }
                         )
                         DrawerChip(
@@ -1023,11 +1031,12 @@ private fun DrawerChip(
     label: String,
     selected: Boolean,
     accentColor: Color = ThemeTokens.PrimaryContainer,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .background(
                 if (selected) accentColor else ThemeTokens.SurfaceContainerHigh,
                 RoundedCornerShape(10.dp)
