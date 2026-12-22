@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -737,9 +739,8 @@ private fun OrganicSearchResultsScreen(
 ) {
     var selectedCategory by remember(response.query) { mutableStateOf(SearchCategory.ALL) }
     val visibleResults = remember(response, selectedCategory) {
-        val filtered = if (selectedCategory == SearchCategory.ALL) response.results
+        if (selectedCategory == SearchCategory.ALL) response.results
         else response.results.filter { it.category == selectedCategory }.ifEmpty { response.results }
-        filtered.take(5)
     }
 
     Column(
@@ -823,19 +824,19 @@ private fun OrganicSearchResultsScreen(
             }
         }
 
-        // Scroll-free vertical stack of 5 large result capsules (padded so focus scale never clips)
-        Column(
+        // Vertical stack of 5 visible capsules; pressing Down smoothly scrolls to show more results
+        LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            visibleResults.forEach { item ->
+            items(visibleResults) { item ->
                 OrganicResultCard(
                     item = item,
                     accentColor = accentColor,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.heightIn(min = 96.dp),
                     onClick = { onOpenResult(item.url, item.title) }
                 )
             }

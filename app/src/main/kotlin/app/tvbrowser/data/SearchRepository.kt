@@ -132,14 +132,14 @@ class SearchRepository @Inject constructor() {
             )
         )
         directSites.forEach { item ->
-            if (results.size < 8 && results.none { it.url == item.url }) {
+            if (results.size < 12 && results.none { it.url == item.url }) {
                 results.add(item)
             }
         }
 
         TvSearchResponse(
             query = trimmed,
-            results = results.distinctBy { it.url }.take(8)
+            results = results.distinctBy { it.url }.take(12)
         )
     }
 }

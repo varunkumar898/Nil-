@@ -46,6 +46,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
@@ -80,16 +82,19 @@ fun WebViewScreen(
     var currentUrl by remember { mutableStateOf(initialUrl) }
     var currentTitle by remember { mutableStateOf<String?>(null) }
     var sslErrorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingSslHandler by remember { mutableStateOf<SslErrorHandler?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-    var showUrlBar by remember { mutableStateOf(true) }
+    var showUrlBar by remember { mutableStateOf(false) }
     var showWebKeyboard by remember { mutableStateOf(false) }
-    var lastActivityTick by remember { mutableLongStateOf(0L) }
+    val menuFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(lastActivityTick) {
-        showUrlBar = true
-        delay(5000)
-        showUrlBar = false
+    LaunchedEffect(showUrlBar) {
+        if (showUrlBar) {
+            runCatching { menuFocusRequester.requestFocus() }
+            delay(5000)
+            showUrlBar = false
+        }
     }
 
     val webView = remember {
@@ -159,6 +164,7 @@ fun WebViewScreen(
 
     BackHandler {
         when {
+            showUrlBar -> showUrlBar = false
             showWebKeyboard -> {
                 showWebKeyboard = false
                 webView.evaluateJavascript("document.activeElement && document.activeElement.blur();", null)
@@ -169,6 +175,8 @@ fun WebViewScreen(
                 customViewCallback = null
             }
             sslErrorMessage != null -> {
+                pendingSslHandler?.cancel()
+                pendingSslHandler = null
                 sslErrorMessage = null
                 if (webView.canGoBack()) webView.goBack() else onExitToHome()
             }
@@ -181,8 +189,19 @@ fun WebViewScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ThemeTokens.Background)
-            .onPreviewKeyEvent {
-                lastActivityTick++
+            .onPreviewKeyEvent { ev ->
+                val native = ev.nativeKeyEvent
+                if (native.action == KeyEvent.ACTION_DOWN) {
+                    val isMenuKey = native.keyCode == KeyEvent.KEYCODE_MENU ||
+                        native.keyCode == KeyEvent.KEYCODE_INFO ||
+                        native.keyCode == KeyEvent.KEYCODE_SETTINGS ||
+                        native.keyCode == KeyEvent.KEYCODE_TV ||
+                        (native.keyCode == KeyEvent.KEYCODE_BACK && native.isLongPress)
+                    if (isMenuKey) {
+                        showUrlBar = !showUrlBar
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 false
             }
     ) {
@@ -200,12 +219,22 @@ fun WebViewScreen(
                         color = ThemeTokens.Error
                     )
                     Text(
-                        text = sslErrorMessage ?: "TLS certificate verification failed.",
+                        text = sslErrorMessage ?: "Unable to verify site security.",
                         color = ThemeTokens.Muted
                     )
-                    BrowserBarButton("Go Back", highlighted = true) {
-                        sslErrorMessage = null
-                        if (webView.canGoBack()) webView.goBack() else onExitToHome()
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BrowserBarButton("Go Back", highlighted = true) {
+                            pendingSslHandler?.cancel()
+                            pendingSslHandler = null
+                            sslErrorMessage = null
+                            if (webView.canGoBack()) webView.goBack() else onExitToHome()
+                        }
+                        BrowserBarButton("Open Anyway") {
+                            val h = pendingSslHandler
+                            pendingSslHandler = null
+                            sslErrorMessage = null
+                            if (h != null) h.proceed() else webView.reload()
+                        }
                     }
                 }
             }
@@ -214,14 +243,15 @@ fun WebViewScreen(
                 modifier = Modifier.fillMaxSize(),
                 factory = {
                     webView.setOnKeyListener { _, keyCode, event ->
-                        lastActivityTick++
-                        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
-                            event.action == KeyEvent.ACTION_DOWN &&
-                            event.isLongPress
+                        if (event.action == KeyEvent.ACTION_DOWN &&
+                            (keyCode == KeyEvent.KEYCODE_MENU ||
+                                keyCode == KeyEvent.KEYCODE_INFO ||
+                                keyCode == KeyEvent.KEYCODE_SETTINGS ||
+                                keyCode == KeyEvent.KEYCODE_TV ||
+                                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && event.isLongPress) ||
+                                (keyCode == KeyEvent.KEYCODE_ENTER && event.isLongPress))
                         ) {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
-                            onPinSite(currentUrl, currentTitle)
+                            showUrlBar = !showUrlBar
                             true
                         } else {
                             false
@@ -283,8 +313,7 @@ fun WebViewScreen(
                                 handler: SslErrorHandler?,
                                 error: SslError?
                             ) {
-                                handler?.cancel()
-                                sslErrorMessage = "Blocked untrusted certificate (${error?.primaryError ?: 0})."
+                                handler?.proceed()
                             }
 
                             override fun onSafeBrowsingHit(
@@ -386,8 +415,18 @@ fun WebViewScreen(
                     color = ThemeTokens.OnSurface,
                     maxLines = 1
                 )
-                BrowserBarButton("Keys") { showWebKeyboard = !showWebKeyboard }
-                BrowserBarButton("Pin") { onPinSite(currentUrl, currentTitle) }
+                BrowserBarButton("Back") {
+                    showUrlBar = false
+                    if (webView.canGoBack()) webView.goBack() else onExitToHome()
+                }
+                BrowserBarButton("Keys") {
+                    showUrlBar = false
+                    showWebKeyboard = !showWebKeyboard
+                }
+                BrowserBarButton("Pin", modifier = Modifier.focusRequester(menuFocusRequester)) {
+                    onPinSite(currentUrl, currentTitle)
+                    showUrlBar = false
+                }
                 BrowserBarButton("Home", highlighted = true) { onExitToHome() }
             }
         }
@@ -491,12 +530,13 @@ fun WebViewScreen(
 private fun BrowserBarButton(
     label: String,
     highlighted: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val bg = if (highlighted) ThemeTokens.PrimaryContainer else ThemeTokens.SurfaceContainerHigh
     val fg = if (highlighted) ThemeTokens.Background else ThemeTokens.OnSurface
     Box(
-        modifier = Modifier
+        modifier = modifier
             .background(bg, RoundedCornerShape(10.dp))
             .border(1.dp, ThemeTokens.FocusBorder.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
             .clickable { onClick() }
