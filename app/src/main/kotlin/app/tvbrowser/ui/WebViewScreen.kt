@@ -120,6 +120,7 @@ fun WebViewScreen(
                 domStorageEnabled = !incognitoMode
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
                 textZoom = 100
                 builtInZoomControls = false
                 displayZoomControls = false
@@ -295,6 +296,20 @@ fun WebViewScreen(
                                     onVisit(url, view?.title)
                                 }
                                 currentTitle = view?.title
+                                if (view != null) {
+                                    view.evaluateJavascript(
+                                        """
+                                        (function(){
+                                          var m=document.querySelector('meta[name="viewport"]');
+                                          if(!m){m=document.createElement('meta');m.name='viewport';m.content='width=device-width, initial-scale=1.0';document.head&&document.head.appendChild(m);}
+                                          var fit=document.createElement('style');
+                                          fit.textContent='html,body{max-width:100vw !important;overflow-x:hidden !important;}';
+                                          (document.head||document.documentElement).appendChild(fit);
+                                        })();
+                                        """.trimIndent(),
+                                        null
+                                    )
+                                }
                                 if (adBlockerEnabled && view != null) {
                                     view.evaluateJavascript(
                                         """
