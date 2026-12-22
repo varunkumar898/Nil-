@@ -816,9 +816,12 @@ private fun OrganicSearchResultsScreen(
             }
         }
 
-        // Scroll-free vertical stack of 5 large result capsules (no URL path shown)
+        // Scroll-free vertical stack of 5 large result capsules (padded so focus scale never clips)
         Column(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             visibleResults.forEach { item ->
@@ -841,10 +844,21 @@ private fun OrganicResultCard(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val platformName = remember(item.url) {
+        val host = InputResolver.formatDisplayUrl(item.url).substringBefore('/')
+        when {
+            host.contains("youtube") -> "YouTube"
+            host.contains("wikipedia") -> "Wikipedia"
+            host.contains("bing") -> "Bing Images"
+            host.contains("reddit") -> "Reddit"
+            host.contains("archive") -> "Archive.org"
+            else -> host.substringBefore('.').replaceFirstChar { it.uppercase() }
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .scale(if (focused) 1.03f else 1f)
+            .scale(if (focused) 1.02f else 1f)
             .background(
                 if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerLow,
                 RoundedCornerShape(32.dp)
@@ -856,22 +870,29 @@ private fun OrganicResultCard(
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .padding(horizontal = 28.dp, vertical = 14.dp),
+            .padding(horizontal = 28.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = item.title,
+            text = platformName,
             color = accentColor,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = item.snippet,
+            text = item.url,
+            color = ThemeTokens.Muted,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${item.title} · ${item.snippet}",
             color = ThemeTokens.OnSurface,
             style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }

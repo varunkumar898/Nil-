@@ -115,10 +115,10 @@ fun WebViewScreen(
                 domStorageEnabled = !incognitoMode
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                textZoom = 115
+                textZoom = 100
                 builtInZoomControls = false
                 displayZoomControls = false
-                userAgentString = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
                 allowFileAccess = false
                 allowContentAccess = false
                 @Suppress("DEPRECATION")
