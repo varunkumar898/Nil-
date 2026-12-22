@@ -32,6 +32,9 @@ data class TvSearchResponse(
 @Singleton
 class SearchRepository @Inject constructor() {
 
+    private val desktopUa =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
@@ -44,7 +47,7 @@ class SearchRepository @Inject constructor() {
         runCatching {
             val req = Request.Builder()
                 .url("https://duckduckgo.com/ac/?q=$encoded&type=list")
-                .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+                .header("User-Agent", desktopUa)
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: return@withContext emptyList()
@@ -64,38 +67,42 @@ class SearchRepository @Inject constructor() {
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val results = mutableListOf<TvSearchResult>()
 
-        // 1. Real popularity-ranked organic web results (skipping any paid ad links)
+        // 1. Primary: Desktop PC organic search via Bing (b_algo blocks only, zero b_ad paid ads)
         runCatching {
             val req = Request.Builder()
-                .url("https://html.duckduckgo.com/html/?q=$encoded")
-                .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                .url("https://www.bing.com/search?q=$encoded&setlang=en")
+                .header("User-Agent", desktopUa)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
                 .build()
             client.newCall(req).execute().use { resp ->
                 val html = resp.body?.string() ?: return@use
-                val linkRegex = Regex(
-                    """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+                val algoRegex = Regex(
+                    """<li class="b_algo"[^>]*>(.*?)</li>""",
+                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+                )
+                val titleLinkRegex = Regex(
+                    """<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
                     setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
                 )
                 val snippetRegex = Regex(
-                    """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""",
+                    """<p[^>]*>(.*?)</p>""",
                     setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
                 )
-                val links = linkRegex.findAll(html).toList()
-                val snippets = snippetRegex.findAll(html).toList()
-                for (i in links.indices) {
-                    val rawHref = links[i].groupValues[1]
-                    if (rawHref.contains("/y.js") || rawHref.contains("ad_domain=")) continue
-                    val cleanUrl = decodeDuckDuckGoUrl(rawHref)
-                    if (!cleanUrl.startsWith("http")) continue
-                    val title = stripHtml(links[i].groupValues[2])
-                    val snippet = if (i < snippets.size) stripHtml(snippets[i].groupValues[1]) else ""
-                    if (title.isNotBlank() && results.none { it.url == cleanUrl }) {
+                for (match in algoRegex.findAll(html)) {
+                    val block = match.groupValues[1]
+                    val linkMatch = titleLinkRegex.find(block) ?: continue
+                    val rawUrl = linkMatch.groupValues[1]
+                    if (!rawUrl.startsWith("http") || rawUrl.contains("bing.com/aclick")) continue
+                    val title = stripHtml(linkMatch.groupValues[2])
+                    val snippet = snippetRegex.find(block)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
+                    if (title.isNotBlank() && results.none { it.url == rawUrl }) {
                         results.add(
                             TvSearchResult(
                                 title = title,
-                                url = cleanUrl,
-                                snippet = snippet.ifBlank { cleanUrl },
-                                category = classifyCategory(cleanUrl, title)
+                                url = rawUrl,
+                                snippet = snippet.ifBlank { rawUrl },
+                                category = classifyCategory(rawUrl, title)
                             )
                         )
                     }
@@ -104,7 +111,51 @@ class SearchRepository @Inject constructor() {
             }
         }
 
-        // 2. Fallback to Wikipedia OpenSearch if HTML endpoint was rate-limited or offline
+        // 2. Secondary: DuckDuckGo HTML organic results with full desktop headers
+        if (results.size < 3) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://html.duckduckgo.com/html/?q=$encoded")
+                    .header("User-Agent", desktopUa)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val html = resp.body?.string() ?: return@use
+                    val linkRegex = Regex(
+                        """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+                        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+                    )
+                    val snippetRegex = Regex(
+                        """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""",
+                        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+                    )
+                    val links = linkRegex.findAll(html).toList()
+                    val snippets = snippetRegex.findAll(html).toList()
+                    for (i in links.indices) {
+                        val rawHref = links[i].groupValues[1]
+                        if (rawHref.contains("/y.js") || rawHref.contains("ad_domain=")) continue
+                        val cleanUrl = decodeDuckDuckGoUrl(rawHref)
+                        if (!cleanUrl.startsWith("http")) continue
+                        val title = stripHtml(links[i].groupValues[2])
+                        val snippet = if (i < snippets.size) stripHtml(snippets[i].groupValues[1]) else ""
+                        if (title.isNotBlank() && results.none { it.url == cleanUrl }) {
+                            results.add(
+                                TvSearchResult(
+                                    title = title,
+                                    url = cleanUrl,
+                                    snippet = snippet.ifBlank { cleanUrl },
+                                    category = classifyCategory(cleanUrl, title)
+                                )
+                            )
+                        }
+                        if (results.size >= 20) break
+                    }
+                }
+            }
+        }
+
+        // 3. Last fallback: Wikipedia OpenSearch
         if (results.isEmpty()) {
             runCatching {
                 val req = Request.Builder()
