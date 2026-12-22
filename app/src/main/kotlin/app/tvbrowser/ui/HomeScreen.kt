@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +60,7 @@ import app.tvbrowser.data.AccentColor
 import app.tvbrowser.data.BrowserTheme
 import app.tvbrowser.data.Pin
 import app.tvbrowser.data.RecentItem
+import app.tvbrowser.data.SearchCategory
 import app.tvbrowser.data.SearchEngine
 import app.tvbrowser.data.TvSearchResponse
 import app.tvbrowser.data.TvSearchResult
@@ -412,8 +412,7 @@ private fun TopStatusBar(
                     shape = CircleShape
                 )
                 .onFocusChanged { focused = it.isFocused }
-                .clickable { onOpenProfile() }
-                .focusable(),
+                .clickable { onOpenProfile() },
             contentAlignment = Alignment.Center
         ) {
             Text(text = "P", color = ThemeTokens.Background, fontWeight = FontWeight.Bold)
@@ -450,8 +449,7 @@ private fun OmnibarButton(
                 .weight(1f)
                 .fillMaxHeight()
                 .onFocusChanged { focused = it.isFocused }
-                .clickable { onClick() }
-                .focusable(),
+                .clickable { onClick() },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -484,8 +482,7 @@ private fun OmnibarButton(
                     shape = CircleShape
                 )
                 .onFocusChanged { micFocused = it.isFocused }
-                .clickable { onMicClick() }
-                .focusable(),
+                .clickable { onMicClick() },
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -537,7 +534,6 @@ private fun PinTile(pin: Pin, onClick: () -> Unit) {
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .focusable()
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -582,7 +578,6 @@ private fun AddTile(onClick: () -> Unit) {
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .focusable()
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -620,7 +615,6 @@ private fun RecentItemsRow(
                         onClick = { onOpen(item) },
                         onLongClick = { onLongPressPin(item) }
                     )
-                    .focusable()
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -716,8 +710,7 @@ private fun KeyButton(
                 shape = RoundedCornerShape(10.dp)
             )
             .onFocusChanged { focused = it.isFocused }
-            .clickable { onClick() }
-            .focusable(),
+            .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(text = label, color = fg, fontWeight = FontWeight.Medium)
@@ -734,16 +727,21 @@ private fun OrganicSearchResultsScreen(
     onOpenProfile: () -> Unit,
     onBackHome: () -> Unit
 ) {
-    val visibleResults = response.results.take(6)
+    var selectedCategory by remember(response.query) { mutableStateOf(SearchCategory.ALL) }
+    val visibleResults = remember(response, selectedCategory) {
+        val filtered = if (selectedCategory == SearchCategory.ALL) response.results
+        else response.results.filter { it.category == selectedCategory }.ifEmpty { response.results }
+        filtered.take(5)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
-            .padding(horizontal = 48.dp, vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+            .padding(horizontal = 36.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header: Brand + Persistent Searchbar + Home
+        // Header: Brand + Persistent Searchbar + Home + Account
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -774,7 +772,6 @@ private fun OrganicSearchResultsScreen(
                     .background(ThemeTokens.SurfaceContainerMid, RoundedCornerShape(24.dp))
                     .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
                     .clickable { onEditSearch() }
-                    .focusable()
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Text(
@@ -804,18 +801,31 @@ private fun OrganicSearchResultsScreen(
             }
         }
 
-        // Full-Width 2-Column TV Grid (No scrollbar, 5-button D-pad navigable)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            userScrollEnabled = false
+        // Category Tabs: All / Images / Videos
+        Row(
+            modifier = Modifier.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(visibleResults) { item ->
+            SearchCategory.entries.forEach { cat ->
+                DrawerChip(
+                    label = cat.label,
+                    selected = selectedCategory == cat,
+                    accentColor = accentColor,
+                    onClick = { selectedCategory = cat }
+                )
+            }
+        }
+
+        // Scroll-free vertical stack of 5 large result capsules (no URL path shown)
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            visibleResults.forEach { item ->
                 OrganicResultCard(
                     item = item,
                     accentColor = accentColor,
+                    modifier = Modifier.weight(1f),
                     onClick = { onOpenResult(item.url, item.title) }
                 )
             }
@@ -827,44 +837,41 @@ private fun OrganicSearchResultsScreen(
 private fun OrganicResultCard(
     item: TvSearchResult,
     accentColor: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .scale(if (focused) 1.03f else 1f)
             .background(
                 if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerLow,
-                RoundedCornerShape(16.dp)
+                RoundedCornerShape(32.dp)
             )
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(32.dp)
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .focusable()
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 28.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.Center
     ) {
-        Text(
-            text = InputResolver.formatDisplayUrl(item.url),
-            color = ThemeTokens.Muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
         Text(
             text = item.title,
             color = accentColor,
             style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = item.snippet,
             color = ThemeTokens.OnSurface,
-            maxLines = 2,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -978,7 +985,6 @@ private fun DrawerToggleRow(label: String, enabled: Boolean, onClick: () -> Unit
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .focusable()
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1013,7 +1019,6 @@ private fun DrawerChip(
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .focusable()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Text(

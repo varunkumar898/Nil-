@@ -11,10 +11,17 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+enum class SearchCategory(val label: String) {
+    ALL("All"),
+    IMAGES("Images"),
+    VIDEOS("Videos")
+}
+
 data class TvSearchResult(
     val title: String,
     val url: String,
-    val snippet: String
+    val snippet: String,
+    val category: SearchCategory = SearchCategory.ALL
 )
 
 data class TvSearchResponse(
@@ -97,33 +104,42 @@ class SearchRepository @Inject constructor() {
             }
         }
 
-        // 3. Direct destination cards (YouTube, Reddit, GitHub, Archive) — never DuckDuckGo web pages
+        // 3. Direct destination cards (YouTube Videos, Images, Reddit, Archive)
         val directSites = listOf(
             TvSearchResult(
-                title = "$trimmed — YouTube",
+                title = "$trimmed — Videos",
                 url = "https://www.youtube.com/results?search_query=$encoded",
-                snippet = "Watch videos for $trimmed on YouTube."
+                snippet = "Watch videos for $trimmed on YouTube.",
+                category = SearchCategory.VIDEOS
+            ),
+            TvSearchResult(
+                title = "$trimmed — Images",
+                url = "https://www.bing.com/images/search?q=$encoded",
+                snippet = "Browse high-resolution images for $trimmed.",
+                category = SearchCategory.IMAGES
             ),
             TvSearchResult(
                 title = "$trimmed — Reddit",
                 url = "https://www.reddit.com/search/?q=$encoded",
-                snippet = "Community posts and discussions on $trimmed."
+                snippet = "Community posts and discussions on $trimmed.",
+                category = SearchCategory.ALL
             ),
             TvSearchResult(
                 title = "$trimmed — Archive.org",
                 url = "https://archive.org/search?query=$encoded",
-                snippet = "Free media and web archives for $trimmed."
+                snippet = "Free media and web archives for $trimmed.",
+                category = SearchCategory.VIDEOS
             )
         )
         directSites.forEach { item ->
-            if (results.size < 6 && results.none { it.url == item.url }) {
+            if (results.size < 8 && results.none { it.url == item.url }) {
                 results.add(item)
             }
         }
 
         TvSearchResponse(
             query = trimmed,
-            results = results.distinctBy { it.url }.take(6)
+            results = results.distinctBy { it.url }.take(8)
         )
     }
 }

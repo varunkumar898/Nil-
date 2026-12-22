@@ -500,7 +500,6 @@ private fun BrowserBarButton(
             .background(bg, RoundedCornerShape(10.dp))
             .border(1.dp, ThemeTokens.FocusBorder.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
             .clickable { onClick() }
-            .focusable()
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Text(text = label, color = fg)
