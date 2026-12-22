@@ -267,6 +267,10 @@ fun WebViewScreen(
                                     onBlockedRedirect(target)
                                     return true
                                 }
+                                if (adBlockerEnabled && adBlockMatcher.shouldBlockUrl(target)) {
+                                    onBlockedRedirect(target)
+                                    return true
+                                }
                                 return false
                             }
 

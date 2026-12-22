@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -836,7 +837,7 @@ private fun OrganicSearchResultsScreen(
                 OrganicResultCard(
                     item = item,
                     accentColor = accentColor,
-                    modifier = Modifier.heightIn(min = 96.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = { onOpenResult(item.url, item.title) }
                 )
             }
@@ -863,23 +864,25 @@ private fun OrganicResultCard(
             else -> host.substringBefore('.').replaceFirstChar { it.uppercase() }
         }
     }
+    val capsuleShape = RoundedCornerShape(32.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .scale(if (focused) 1.02f else 1f)
+            .clip(capsuleShape)
             .background(
                 if (focused) ThemeTokens.FocusFill else ThemeTokens.SurfaceContainerLow,
-                RoundedCornerShape(32.dp)
+                capsuleShape
             )
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = if (focused) accentColor else ThemeTokens.SurfaceContainerHigh,
-                shape = RoundedCornerShape(32.dp)
+                shape = capsuleShape
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }
-            .padding(horizontal = 28.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.Center
+            .padding(horizontal = 28.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             text = platformName,
@@ -1036,16 +1039,18 @@ private fun DrawerChip(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val chipShape = RoundedCornerShape(20.dp)
     Box(
         modifier = modifier
+            .clip(chipShape)
             .background(
                 if (selected) accentColor else ThemeTokens.SurfaceContainerHigh,
-                RoundedCornerShape(10.dp)
+                chipShape
             )
             .border(
                 width = if (focused) 2.dp else 0.dp,
                 color = if (focused) accentColor else Color.Transparent,
-                shape = RoundedCornerShape(10.dp)
+                shape = chipShape
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable { onClick() }

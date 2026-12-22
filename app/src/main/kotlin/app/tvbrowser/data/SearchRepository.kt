@@ -5,7 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
-import org.json.JSONObject
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -33,8 +33,8 @@ data class TvSearchResponse(
 class SearchRepository @Inject constructor() {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     suspend fun suggest(query: String): List<String> = withContext(Dispatchers.IO) {
@@ -43,7 +43,8 @@ class SearchRepository @Inject constructor() {
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         runCatching {
             val req = Request.Builder()
-                .url("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=5&format=json")
+                .url("https://duckduckgo.com/ac/?q=$encoded&type=list")
+                .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: return@withContext emptyList()
@@ -63,83 +64,115 @@ class SearchRepository @Inject constructor() {
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val results = mutableListOf<TvSearchResult>()
 
-        // 1. Direct official website resolution
-        val slug = trimmed.lowercase().replace(" ", "")
-        if (slug.matches(Regex("[a-z0-9-]+"))) {
-            val tld = if (slug in setOf("wikipedia", "archive", "mozilla")) "org" else "com"
-            results.add(
-                TvSearchResult(
-                    title = "${trimmed.replaceFirstChar { it.uppercase() }} Official",
-                    url = "https://www.$slug.$tld",
-                    snippet = "Open $slug.$tld directly in Nil Browser."
-                )
-            )
-        }
-
-        // 2. Wikipedia OpenSearch (direct article URLs + summaries, zero ads)
+        // 1. Real popularity-ranked organic web results (skipping any paid ad links)
         runCatching {
             val req = Request.Builder()
-                .url("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=6&format=json")
+                .url("https://html.duckduckgo.com/html/?q=$encoded")
+                .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
                 .build()
             client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string() ?: return@use
-                val arr = JSONArray(body)
-                val titles = arr.optJSONArray(1) ?: JSONArray()
-                val descs = arr.optJSONArray(2) ?: JSONArray()
-                val urls = arr.optJSONArray(3) ?: JSONArray()
-                for (i in 0 until minOf(titles.length(), urls.length())) {
-                    val t = titles.optString(i)
-                    val d = descs.optString(i)
-                    val u = urls.optString(i)
-                    if (u.startsWith("https://") && results.none { it.url == u }) {
+                val html = resp.body?.string() ?: return@use
+                val linkRegex = Regex(
+                    """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+                )
+                val snippetRegex = Regex(
+                    """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""",
+                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+                )
+                val links = linkRegex.findAll(html).toList()
+                val snippets = snippetRegex.findAll(html).toList()
+                for (i in links.indices) {
+                    val rawHref = links[i].groupValues[1]
+                    if (rawHref.contains("/y.js") || rawHref.contains("ad_domain=")) continue
+                    val cleanUrl = decodeDuckDuckGoUrl(rawHref)
+                    if (!cleanUrl.startsWith("http")) continue
+                    val title = stripHtml(links[i].groupValues[2])
+                    val snippet = if (i < snippets.size) stripHtml(snippets[i].groupValues[1]) else ""
+                    if (title.isNotBlank() && results.none { it.url == cleanUrl }) {
                         results.add(
                             TvSearchResult(
-                                title = t,
-                                url = u,
-                                snippet = d.ifBlank { "Wikipedia reference for $t." }
+                                title = title,
+                                url = cleanUrl,
+                                snippet = snippet.ifBlank { cleanUrl },
+                                category = classifyCategory(cleanUrl, title)
                             )
                         )
+                    }
+                    if (results.size >= 20) break
+                }
+            }
+        }
+
+        // 2. Fallback to Wikipedia OpenSearch if HTML endpoint was rate-limited or offline
+        if (results.isEmpty()) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=10&format=json")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string() ?: return@use
+                    val arr = JSONArray(body)
+                    val titles = arr.optJSONArray(1) ?: JSONArray()
+                    val descs = arr.optJSONArray(2) ?: JSONArray()
+                    val urls = arr.optJSONArray(3) ?: JSONArray()
+                    for (i in 0 until minOf(titles.length(), urls.length())) {
+                        val t = titles.optString(i)
+                        val d = descs.optString(i)
+                        val u = urls.optString(i)
+                        if (u.startsWith("https://")) {
+                            results.add(
+                                TvSearchResult(
+                                    title = t,
+                                    url = u,
+                                    snippet = d.ifBlank { "Encyclopedia reference for $t." },
+                                    category = SearchCategory.ALL
+                                )
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 3. Direct destination cards (YouTube Videos, Images, Reddit, Archive)
-        val directSites = listOf(
-            TvSearchResult(
-                title = "$trimmed — Videos",
-                url = "https://www.youtube.com/results?search_query=$encoded",
-                snippet = "Watch videos for $trimmed on YouTube.",
-                category = SearchCategory.VIDEOS
-            ),
-            TvSearchResult(
-                title = "$trimmed — Images",
-                url = "https://www.bing.com/images/search?q=$encoded",
-                snippet = "Browse high-resolution images for $trimmed.",
-                category = SearchCategory.IMAGES
-            ),
-            TvSearchResult(
-                title = "$trimmed — Reddit",
-                url = "https://www.reddit.com/search/?q=$encoded",
-                snippet = "Community posts and discussions on $trimmed.",
-                category = SearchCategory.ALL
-            ),
-            TvSearchResult(
-                title = "$trimmed — Archive.org",
-                url = "https://archive.org/search?query=$encoded",
-                snippet = "Free media and web archives for $trimmed.",
-                category = SearchCategory.VIDEOS
-            )
-        )
-        directSites.forEach { item ->
-            if (results.size < 12 && results.none { it.url == item.url }) {
-                results.add(item)
-            }
-        }
-
         TvSearchResponse(
             query = trimmed,
-            results = results.distinctBy { it.url }.take(12)
+            results = results.distinctBy { it.url }
         )
+    }
+
+    private fun decodeDuckDuckGoUrl(rawHref: String): String {
+        val normalized = if (rawHref.startsWith("//")) "https:$rawHref" else rawHref
+        val uddgIndex = normalized.indexOf("uddg=")
+        if (uddgIndex != -1) {
+            val encoded = normalized.substring(uddgIndex + 5).substringBefore('&')
+            return runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(normalized)
+        }
+        return normalized
+    }
+
+    private fun stripHtml(raw: String): String {
+        return raw
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun classifyCategory(url: String, title: String): SearchCategory {
+        val lower = (url + " " + title).lowercase()
+        return when {
+            lower.contains("youtube.com") || lower.contains("youtu.be") ||
+                lower.contains("vimeo.com") || lower.contains("dailymotion") ||
+                lower.contains("video") -> SearchCategory.VIDEOS
+            lower.contains("images") || lower.contains("imgur") ||
+                lower.contains("pinterest") || lower.contains("unsplash") ||
+                lower.contains("pexels") -> SearchCategory.IMAGES
+            else -> SearchCategory.ALL
+        }
     }
 }
