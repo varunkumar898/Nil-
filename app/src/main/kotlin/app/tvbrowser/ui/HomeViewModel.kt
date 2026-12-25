@@ -11,6 +11,7 @@ import app.tvbrowser.data.PinDao
 import app.tvbrowser.data.SearchEngine
 import app.tvbrowser.data.SearchRepository
 import app.tvbrowser.data.SettingsRepository
+import app.tvbrowser.data.SiteMode
 import app.tvbrowser.data.TvSearchResponse
 import app.tvbrowser.data.UserSettings
 import app.tvbrowser.util.AdBlockMatcher
@@ -216,6 +217,14 @@ class HomeViewModel @Inject constructor(
 
     fun setSearchEngine(engine: SearchEngine) {
         viewModelScope.launch { settingsRepository.setSearchEngine(engine) }
+    }
+
+    fun setSiteMode(url: String, mode: SiteMode) {
+        viewModelScope.launch { settingsRepository.setDomainSiteMode(url, mode) }
+    }
+
+    fun allowDrmForDomain(url: String) {
+        viewModelScope.launch { settingsRepository.allowDrmForDomain(url) }
     }
 
     fun toggleIncognito() {

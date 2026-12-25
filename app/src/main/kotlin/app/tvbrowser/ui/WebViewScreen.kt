@@ -63,6 +63,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.tvbrowser.BuildConfig
+import app.tvbrowser.data.SiteMode
+import app.tvbrowser.data.UserSettings
 import app.tvbrowser.ui.theme.ThemeTokens
 import app.tvbrowser.util.AdBlockMatcher
 import app.tvbrowser.util.InputResolver
@@ -72,16 +74,24 @@ import java.io.ByteArrayInputStream
 @Composable
 fun WebViewScreen(
     initialUrl: String,
-    adBlockerEnabled: Boolean,
-    incognitoMode: Boolean,
+    settings: UserSettings,
     adBlockMatcher: AdBlockMatcher,
     onPinSite: (url: String, title: String?) -> Unit,
     onVisit: (url: String, title: String?) -> Unit = { _, _ -> },
+    onChangeSiteMode: (url: String, mode: SiteMode) -> Unit = { _, _ -> },
+    onAllowDrm: (url: String) -> Unit = {},
     onBlockedRedirect: (String) -> Unit,
     onExitToHome: () -> Unit
 ) {
+    val adBlockerEnabled = settings.adBlockerEnabled
+    val incognitoMode = settings.incognitoMode
     val context = LocalContext.current
-    var currentUrl by remember { mutableStateOf(initialUrl) }
+    val startMode = remember(initialUrl) { settings.siteModeFor(initialUrl) }
+    val startUrl = remember(initialUrl, startMode) { SiteMode.applyUrlRewrite(initialUrl, startMode) }
+    var currentUrl by remember { mutableStateOf(startUrl) }
+    var currentMode by remember(currentUrl, settings.domainSiteModes) {
+        mutableStateOf(settings.siteModeFor(currentUrl))
+    }
     var currentTitle by remember { mutableStateOf<String?>(null) }
     var sslErrorMessage by remember { mutableStateOf<String?>(null) }
     var pageErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -130,7 +140,7 @@ fun WebViewScreen(
                 textZoom = 100
                 builtInZoomControls = false
                 displayZoomControls = false
-                userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                userAgentString = startMode.userAgent
                 allowFileAccess = false
                 allowContentAccess = false
                 @Suppress("DEPRECATION")
@@ -313,6 +323,14 @@ fun WebViewScreen(
                                     onBlockedRedirect(target)
                                     return true
                                 }
+                                val targetMode = settings.siteModeFor(target)
+                                val rewritten = SiteMode.applyUrlRewrite(target, targetMode)
+                                if (view != null && (view.settings.userAgentString != targetMode.userAgent || rewritten != target)) {
+                                    view.settings.userAgentString = targetMode.userAgent
+                                    currentMode = targetMode
+                                    view.loadUrl(rewritten)
+                                    return true
+                                }
                                 return false
                             }
 
@@ -355,7 +373,7 @@ fun WebViewScreen(
                                     onVisit(url, view?.title)
                                 }
                                 currentTitle = view?.title
-                                if (view != null) {
+                                if (view != null && currentMode != SiteMode.TV) {
                                     view.evaluateJavascript(
                                         """
                                         (function(){
@@ -473,7 +491,8 @@ fun WebViewScreen(
                             }
                         }
 
-                        webView.loadUrl(initialUrl)
+                        webView.settings.userAgentString = startMode.userAgent
+                        webView.loadUrl(startUrl)
                         webView
                     }
                 )
@@ -515,6 +534,16 @@ fun WebViewScreen(
                 BrowserBarButton("Keys") {
                     showUrlBar = false
                     showWebKeyboard = !showWebKeyboard
+                }
+                BrowserBarButton("Mode: ${currentMode.label}") {
+                    val modes = SiteMode.entries
+                    val nextMode = modes[(modes.indexOf(currentMode) + 1) % modes.size]
+                    currentMode = nextMode
+                    onChangeSiteMode(currentUrl, nextMode)
+                    webView.settings.userAgentString = nextMode.userAgent
+                    val nextUrl = SiteMode.applyUrlRewrite(currentUrl, nextMode)
+                    webView.loadUrl(nextUrl)
+                    showUrlBar = false
                 }
                 BrowserBarButton("Pin", modifier = Modifier.focusRequester(menuFocusRequester)) {
                     onPinSite(currentUrl, currentTitle)

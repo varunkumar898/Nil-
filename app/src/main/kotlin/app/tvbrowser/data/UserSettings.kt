@@ -13,6 +13,49 @@ import javax.inject.Singleton
 
 private val Context.dataStore by preferencesDataStore(name = "tvbrowser_settings")
 
+enum class SiteMode(val label: String, val userAgent: String) {
+    TV(
+        label = "TV",
+        userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36"
+    ),
+    DESKTOP(
+        label = "Desktop",
+        userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    ),
+    MOBILE(
+        label = "Mobile",
+        userAgent = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    );
+
+    companion object {
+        fun normalizeDomain(url: String): String {
+            return url.trim()
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .removePrefix("www.")
+                .removePrefix("m.")
+                .substringBefore('/')
+                .substringBefore(':')
+                .lowercase()
+        }
+
+        fun defaultForDomain(domain: String): SiteMode {
+            return if (domain == "youtube.com" || domain.endsWith(".youtube.com")) TV else DESKTOP
+        }
+
+        fun applyUrlRewrite(url: String, mode: SiteMode): String {
+            val domain = normalizeDomain(url)
+            if (mode == TV && (domain == "youtube.com" || domain.endsWith(".youtube.com"))) {
+                val path = url.substringAfter("youtube.com", "")
+                if (path.isEmpty() || path == "/" || path.startsWith("/?")) {
+                    return "https://www.youtube.com/tv"
+                }
+            }
+            return url
+        }
+    }
+}
+
 enum class BrowserTheme(val label: String, val bgHex: Long) {
     WARM_DARK("Warm", 0xFF131411),
     OLED_BLACK("Black", 0xFF000000),
@@ -51,8 +94,15 @@ data class UserSettings(
     val incognitoMode: Boolean = false,
     val adBlockerEnabled: Boolean = true,
     val autoCorrectEnabled: Boolean = false,
-    val recentItems: List<RecentItem> = emptyList()
-)
+    val recentItems: List<RecentItem> = emptyList(),
+    val domainSiteModes: Map<String, SiteMode> = emptyMap(),
+    val drmAllowedDomains: Set<String> = emptySet()
+) {
+    fun siteModeFor(url: String): SiteMode {
+        val domain = SiteMode.normalizeDomain(url)
+        return domainSiteModes[domain] ?: SiteMode.defaultForDomain(domain)
+    }
+}
 
 @Singleton
 class SettingsRepository @Inject constructor(
@@ -66,6 +116,8 @@ class SettingsRepository @Inject constructor(
         val ADBLOCKER = booleanPreferencesKey("adblocker")
         val AUTOCORRECT = booleanPreferencesKey("autocorrect")
         val RECENT = stringPreferencesKey("recent_items")
+        val DOMAIN_MODES = stringPreferencesKey("domain_site_modes")
+        val DRM_DOMAINS = stringPreferencesKey("drm_allowed_domains")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -77,6 +129,18 @@ class SettingsRepository @Inject constructor(
                 RecentItem(parts[0], parts[1])
             }
             .take(5)
+        val domainModes = (prefs[Keys.DOMAIN_MODES] ?: "")
+            .split("\n")
+            .filter { it.contains("=") }
+            .mapNotNull { line ->
+                val parts = line.split("=", limit = 2)
+                runCatching { parts[0] to SiteMode.valueOf(parts[1]) }.getOrNull()
+            }
+            .toMap()
+        val drmDomains = (prefs[Keys.DRM_DOMAINS] ?: "")
+            .split("\n")
+            .filter { it.isNotBlank() }
+            .toSet()
         UserSettings(
             theme = runCatching {
                 BrowserTheme.valueOf(prefs[Keys.THEME] ?: BrowserTheme.WARM_DARK.name)
@@ -90,8 +154,40 @@ class SettingsRepository @Inject constructor(
             incognitoMode = prefs[Keys.INCOGNITO] ?: false,
             adBlockerEnabled = prefs[Keys.ADBLOCKER] ?: true,
             autoCorrectEnabled = prefs[Keys.AUTOCORRECT] ?: false,
-            recentItems = recents
+            recentItems = recents,
+            domainSiteModes = domainModes,
+            drmAllowedDomains = drmDomains
         )
+    }
+
+    suspend fun setDomainSiteMode(urlOrDomain: String, mode: SiteMode) {
+        val domain = SiteMode.normalizeDomain(urlOrDomain)
+        if (domain.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.DOMAIN_MODES] ?: "")
+                .split("\n")
+                .filter { it.contains("=") }
+                .associate {
+                    val p = it.split("=", limit = 2)
+                    p[0] to p[1]
+                }
+                .toMutableMap()
+            current[domain] = mode.name
+            prefs[Keys.DOMAIN_MODES] = current.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        }
+    }
+
+    suspend fun allowDrmForDomain(urlOrDomain: String) {
+        val domain = SiteMode.normalizeDomain(urlOrDomain)
+        if (domain.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.DRM_DOMAINS] ?: "")
+                .split("\n")
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            current.add(domain)
+            prefs[Keys.DRM_DOMAINS] = current.joinToString("\n")
+        }
     }
 
     suspend fun addRecent(title: String, url: String) {

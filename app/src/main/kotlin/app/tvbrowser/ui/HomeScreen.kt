@@ -114,11 +114,12 @@ fun HomeScreen(viewModel: HomeViewModel) {
     if (activeUrl != null) {
         WebViewScreen(
             initialUrl = activeUrl!!,
-            adBlockerEnabled = settings.adBlockerEnabled,
-            incognitoMode = settings.incognitoMode,
+            settings = settings,
             adBlockMatcher = viewModel.adBlockMatcher,
             onPinSite = { url, title -> viewModel.pinSite(url, title) },
             onVisit = { url, title -> viewModel.recordVisit(url, title) },
+            onChangeSiteMode = { url, mode -> viewModel.setSiteMode(url, mode) },
+            onAllowDrm = { url -> viewModel.allowDrmForDomain(url) },
             onBlockedRedirect = { url -> viewModel.notifyBlockedRedirect(url) },
             onExitToHome = { viewModel.closeBrowser() }
         )
