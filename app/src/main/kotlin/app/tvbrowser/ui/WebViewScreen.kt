@@ -6,7 +6,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.http.SslError
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -35,11 +37,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +60,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,7 +114,16 @@ fun WebViewScreen(
     var pendingDrmRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     var showUrlBar by remember { mutableStateOf(false) }
     var showWebKeyboard by remember { mutableStateOf(false) }
+    var cursorMode by remember { mutableStateOf(false) }
+    var cursorX by remember { mutableFloatStateOf(400f) }
+    var cursorY by remember { mutableFloatStateOf(300f) }
+    var showMenuHint by remember { mutableStateOf(true) }
     val menuFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(3500)
+        showMenuHint = false
+    }
 
     LaunchedEffect(showUrlBar) {
         if (showUrlBar) {
@@ -206,7 +224,7 @@ fun WebViewScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(ThemeTokens.Background)
@@ -221,6 +239,45 @@ fun WebViewScreen(
                     if (isMenuKey) {
                         showUrlBar = !showUrlBar
                         return@onPreviewKeyEvent true
+                    }
+                    if (cursorMode && !showUrlBar && !showWebKeyboard && customFullscreenView == null) {
+                        val step = 36f
+                        val maxW = webView.width.toFloat().coerceAtLeast(200f)
+                        val maxH = webView.height.toFloat().coerceAtLeast(200f)
+                        when (native.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (cursorY <= 40f) webView.scrollBy(0, -120)
+                                cursorY = (cursorY - step).coerceIn(10f, maxH - 10f)
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (cursorY >= maxH - 40f) webView.scrollBy(0, 120)
+                                cursorY = (cursorY + step).coerceIn(10f, maxH - 10f)
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                cursorX = (cursorX - step).coerceIn(10f, maxW - 10f)
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                cursorX = (cursorX + step).coerceIn(10f, maxW - 10f)
+                                return@onPreviewKeyEvent true
+                            }
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                                if (native.isLongPress) {
+                                    showUrlBar = true
+                                } else {
+                                    val now = SystemClock.uptimeMillis()
+                                    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, cursorX, cursorY, 0)
+                                    val up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, cursorX, cursorY, 0)
+                                    webView.dispatchTouchEvent(down)
+                                    webView.dispatchTouchEvent(up)
+                                    down.recycle()
+                                    up.recycle()
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                        }
                     }
                 }
                 false
@@ -554,6 +611,10 @@ fun WebViewScreen(
                     showUrlBar = false
                     showWebKeyboard = !showWebKeyboard
                 }
+                BrowserBarButton(if (cursorMode) "Cursor: ON" else "Cursor: OFF") {
+                    cursorMode = !cursorMode
+                    showUrlBar = false
+                }
                 BrowserBarButton("Mode: ${currentMode.label}") {
                     val modes = SiteMode.entries
                     val nextMode = modes[(modes.indexOf(currentMode) + 1) % modes.size]
@@ -649,6 +710,35 @@ fun WebViewScreen(
                             null
                         )
                     }
+                )
+            }
+        }
+
+        if (cursorMode && !showUrlBar && !showWebKeyboard && customFullscreenView == null && sslErrorMessage == null && pageErrorMessage == null) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(cursorX.roundToInt() - 12, cursorY.roundToInt() - 12) }
+                    .size(20.dp)
+                    .background(ThemeTokens.Primary.copy(alpha = 0.85f), CircleShape)
+                    .border(2.dp, ThemeTokens.Background, CircleShape)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showMenuHint && !showUrlBar && customFullscreenView == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(ThemeTokens.SurfaceContainerLow.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
+                    .border(1.dp, ThemeTokens.PrimaryContainer.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Press Menu or hold OK / Back for page menu",
+                    color = ThemeTokens.OnSurface
                 )
             }
         }
