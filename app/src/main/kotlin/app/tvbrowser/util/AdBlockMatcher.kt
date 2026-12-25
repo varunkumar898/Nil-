@@ -43,7 +43,10 @@ class AdBlockMatcher(
     fun isSameSite(urlA: String, urlB: String): Boolean {
         val hostA = extractHost(urlA.lowercase()) ?: return false
         val hostB = extractHost(urlB.lowercase()) ?: return false
-        return hostA == hostB || hostA.endsWith(".$hostB") || hostB.endsWith(".$hostA")
+        if (hostA == hostB) return true
+        val rootA = hostA.split('.').takeLast(2).joinToString(".")
+        val rootB = hostB.split('.').takeLast(2).joinToString(".")
+        return rootA == rootB
     }
 
     private fun extractHost(url: String): String? {
