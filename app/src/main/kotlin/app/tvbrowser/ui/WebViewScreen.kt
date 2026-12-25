@@ -112,6 +112,8 @@ fun WebViewScreen(
     var sslErrorMessage by remember { mutableStateOf<String?>(null) }
     var pageErrorMessage by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var loadProgress by remember { mutableStateOf(0) }
+    var lastDebugError by remember { mutableStateOf("none") }
     var pendingSslHandler by remember { mutableStateOf<SslErrorHandler?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -291,9 +293,237 @@ fun WebViewScreen(
                 false
             }
     ) {
+        // Keep one WebView always mounted so error/SSL overlays never destroy it
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = {
+                webView.setOnKeyListener { _, keyCode, event ->
+                    if (event.action == KeyEvent.ACTION_DOWN &&
+                        (keyCode == KeyEvent.KEYCODE_MENU ||
+                            keyCode == KeyEvent.KEYCODE_INFO ||
+                            keyCode == KeyEvent.KEYCODE_SETTINGS ||
+                            keyCode == KeyEvent.KEYCODE_TV ||
+                            (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && event.isLongPress) ||
+                            (keyCode == KeyEvent.KEYCODE_ENTER && event.isLongPress))
+                    ) {
+                        showUrlBar = !showUrlBar
+                        true
+                    } else {
+                        false
+                    }
+                }
+                webView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val target = request?.url?.toString() ?: return true
+                        if (adBlockMatcher.isExternalAppRedirect(target)) {
+                            onBlockedRedirect(target)
+                            return true
+                        }
+                        // Never block main-frame navigation with Clean view rules
+                        if (request?.isForMainFrame != true &&
+                            adBlockerEnabled &&
+                            !adBlockMatcher.isSameSite(target, currentUrl) &&
+                            adBlockMatcher.shouldBlockUrl(target)
+                        ) {
+                            onBlockedRedirect(target)
+                            return true
+                        }
+                        val targetMode = settings.siteModeFor(target)
+                        val rewritten = SiteMode.applyUrlRewrite(target, targetMode)
+                        if (view != null && (view.settings.userAgentString != targetMode.userAgent || rewritten != target)) {
+                            view.settings.userAgentString = targetMode.userAgent
+                            currentMode = targetMode
+                            view.loadUrl(rewritten)
+                            return true
+                        }
+                        return false
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString() ?: return null
+                        if (request?.isForMainFrame == true) return null
+                        if (adBlockerEnabled &&
+                            !adBlockMatcher.isSameSite(reqUrl, currentUrl) &&
+                            adBlockMatcher.shouldBlockUrl(reqUrl)
+                        ) {
+                            return WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                200,
+                                "OK",
+                                emptyMap(),
+                                ByteArrayInputStream(ByteArray(0))
+                            )
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        isLoading = true
+                        loadProgress = 10
+                        pageErrorMessage = null
+                        lastDebugError = "none"
+                        if (url != null) currentUrl = url
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            isLoading = false
+                            val msg = error?.description?.toString() ?: "Unable to reach website."
+                            lastDebugError = msg
+                            pageErrorMessage = msg
+                        }
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        isLoading = false
+                        loadProgress = 100
+                        if (url != null) {
+                            currentUrl = url
+                            onVisit(url, view?.title)
+                        }
+                        currentTitle = view?.title
+                        if (adBlockerEnabled && view != null) {
+                            view.evaluateJavascript(
+                                """
+                                (function(){
+                                  window.open = function(){ return null; };
+                                  const s = document.createElement('style');
+                                  s.textContent = '.ad-showing .video-ads, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer { display:none !important; }';
+                                  (document.head || document.documentElement).appendChild(s);
+                                  const skip = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button');
+                                  if (skip) skip.click();
+                                })();
+                                """.trimIndent(),
+                                null
+                            )
+                        }
+                    }
+
+                    override fun onReceivedSslError(
+                        view: WebView?,
+                        handler: SslErrorHandler?,
+                        error: SslError?
+                    ) {
+                        isLoading = false
+                        lastDebugError = "SSL error ${error?.primaryError ?: 0}"
+                        pendingSslHandler = handler
+                        sslErrorMessage = "Site certificate is untrusted (${error?.primaryError ?: 0})."
+                    }
+
+                    override fun onSafeBrowsingHit(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        threatType: Int,
+                        callback: SafeBrowsingResponse?
+                    ) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            callback?.backToSafety(true)
+                        }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        isLoading = false
+                        lastDebugError = "Render process crashed"
+                        pageErrorMessage = "Web renderer restarted. Press Retry to reload."
+                        return true
+                    }
+                }
+
+                webView.webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        loadProgress = newProgress
+                        if (newProgress >= 85) isLoading = false
+                    }
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: android.os.Message?
+                    ): Boolean {
+                        onBlockedRedirect("popup")
+                        return false
+                    }
+
+                    override fun onJsAlert(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?
+                    ): Boolean {
+                        result?.cancel()
+                        return true
+                    }
+
+                    override fun onJsConfirm(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?
+                    ): Boolean {
+                        result?.cancel()
+                        return true
+                    }
+
+                    override fun onJsPrompt(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        defaultValue: String?,
+                        result: JsPromptResult?
+                    ): Boolean {
+                        result?.cancel()
+                        return true
+                    }
+
+                    override fun onPermissionRequest(request: PermissionRequest?) {
+                        if (request == null) return
+                        val wantsDrm = request.resources?.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID) == true
+                        if (!wantsDrm) {
+                            request.deny()
+                            return
+                        }
+                        val domain = SiteMode.normalizeDomain(currentUrl)
+                        if (domain in settings.drmAllowedDomains) {
+                            request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+                        } else {
+                            pendingDrmRequest = request
+                        }
+                    }
+
+                    override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                        customFullscreenView = view
+                        customViewCallback = callback
+                    }
+
+                    override fun onHideCustomView() {
+                        customFullscreenView = null
+                        customViewCallback = null
+                    }
+                }
+
+                webView.settings.userAgentString = startMode.userAgent
+                webView.loadUrl(startUrl)
+                webView
+            }
+        )
+
         if (pageErrorMessage != null) {
             Box(
-                modifier = Modifier.fillMaxSize().padding(32.dp),
+                modifier = Modifier.fillMaxSize().background(ThemeTokens.Background).padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -324,7 +554,7 @@ fun WebViewScreen(
                 runCatching { goBackFocus.requestFocus() }
             }
             Box(
-                modifier = Modifier.fillMaxSize().padding(32.dp),
+                modifier = Modifier.fillMaxSize().background(ThemeTokens.Background).padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -359,213 +589,21 @@ fun WebViewScreen(
                     }
                 }
             }
-        } else {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = {
-                    webView.setOnKeyListener { _, keyCode, event ->
-                        if (event.action == KeyEvent.ACTION_DOWN &&
-                            (keyCode == KeyEvent.KEYCODE_MENU ||
-                                keyCode == KeyEvent.KEYCODE_INFO ||
-                                keyCode == KeyEvent.KEYCODE_SETTINGS ||
-                                keyCode == KeyEvent.KEYCODE_TV ||
-                                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && event.isLongPress) ||
-                                (keyCode == KeyEvent.KEYCODE_ENTER && event.isLongPress))
-                        ) {
-                            showUrlBar = !showUrlBar
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    webView.webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val target = request?.url?.toString() ?: return true
-                                if (adBlockMatcher.isExternalAppRedirect(target)) {
-                                    onBlockedRedirect(target)
-                                    return true
-                                }
-                                if (adBlockerEnabled && adBlockMatcher.shouldBlockUrl(target)) {
-                                    onBlockedRedirect(target)
-                                    return true
-                                }
-                                val targetMode = settings.siteModeFor(target)
-                                val rewritten = SiteMode.applyUrlRewrite(target, targetMode)
-                                if (view != null && (view.settings.userAgentString != targetMode.userAgent || rewritten != target)) {
-                                    view.settings.userAgentString = targetMode.userAgent
-                                    currentMode = targetMode
-                                    view.loadUrl(rewritten)
-                                    return true
-                                }
-                                return false
-                            }
+        }
 
-                            override fun shouldInterceptRequest(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): WebResourceResponse? {
-                                val reqUrl = request?.url?.toString() ?: return null
-                                if (adBlockerEnabled && adBlockMatcher.shouldBlockUrl(reqUrl)) {
-                                    return WebResourceResponse(
-                                        "text/plain",
-                                        "utf-8",
-                                        ByteArrayInputStream(ByteArray(0))
-                                    )
-                                }
-                                return super.shouldInterceptRequest(view, request)
-                            }
-
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                isLoading = true
-                                pageErrorMessage = null
-                                if (url != null) currentUrl = url
-                            }
-
-                            override fun onReceivedError(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                error: WebResourceError?
-                            ) {
-                                if (request?.isForMainFrame == true) {
-                                    isLoading = false
-                                    pageErrorMessage = error?.description?.toString() ?: "Unable to reach website."
-                                }
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                isLoading = false
-                                if (url != null) {
-                                    currentUrl = url
-                                    onVisit(url, view?.title)
-                                }
-                                currentTitle = view?.title
-                                if (adBlockerEnabled && view != null) {
-                                    view.evaluateJavascript(
-                                        """
-                                        (function(){
-                                          window.open = function(){ return null; };
-                                          const s = document.createElement('style');
-                                          s.textContent = '.ad-showing .video-ads, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer { display:none !important; }';
-                                          (document.head || document.documentElement).appendChild(s);
-                                          const skip = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button');
-                                          if (skip) skip.click();
-                                        })();
-                                        """.trimIndent(),
-                                        null
-                                    )
-                                }
-                            }
-
-                            override fun onReceivedSslError(
-                                view: WebView?,
-                                handler: SslErrorHandler?,
-                                error: SslError?
-                            ) {
-                                isLoading = false
-                                pendingSslHandler = handler
-                                sslErrorMessage = "Site certificate is untrusted (${error?.primaryError ?: 0})."
-                            }
-
-                            override fun onSafeBrowsingHit(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                threatType: Int,
-                                callback: SafeBrowsingResponse?
-                            ) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                                    callback?.backToSafety(true)
-                                }
-                            }
-
-                            override fun onRenderProcessGone(
-                                view: WebView?,
-                                detail: RenderProcessGoneDetail?
-                            ): Boolean {
-                                onExitToHome()
-                                return true
-                            }
-                        }
-
-                        webView.webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                if (newProgress >= 85) isLoading = false
-                            }
-                            override fun onCreateWindow(
-                                view: WebView?,
-                                isDialog: Boolean,
-                                isUserGesture: Boolean,
-                                resultMsg: android.os.Message?
-                            ): Boolean {
-                                // Block all popup windows / target=_blank redirects
-                                onBlockedRedirect("popup")
-                                return false
-                            }
-
-                            override fun onJsAlert(
-                                view: WebView?,
-                                url: String?,
-                                message: String?,
-                                result: JsResult?
-                            ): Boolean {
-                                result?.cancel()
-                                return true
-                            }
-
-                            override fun onJsConfirm(
-                                view: WebView?,
-                                url: String?,
-                                message: String?,
-                                result: JsResult?
-                            ): Boolean {
-                                result?.cancel()
-                                return true
-                            }
-
-                            override fun onJsPrompt(
-                                view: WebView?,
-                                url: String?,
-                                message: String?,
-                                defaultValue: String?,
-                                result: JsPromptResult?
-                            ): Boolean {
-                                result?.cancel()
-                                return true
-                            }
-
-                            override fun onPermissionRequest(request: PermissionRequest?) {
-                                if (request == null) return
-                                val wantsDrm = request.resources?.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID) == true
-                                if (!wantsDrm) {
-                                    request.deny()
-                                    return
-                                }
-                                val domain = SiteMode.normalizeDomain(currentUrl)
-                                if (domain in settings.drmAllowedDomains) {
-                                    request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
-                                } else {
-                                    pendingDrmRequest = request
-                                }
-                            }
-
-                            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                                customFullscreenView = view
-                                customViewCallback = callback
-                            }
-
-                            override fun onHideCustomView() {
-                                customFullscreenView = null
-                                customViewCallback = null
-                            }
-                        }
-
-                        webView.settings.userAgentString = startMode.userAgent
-                        webView.loadUrl(startUrl)
-                        webView
-                    }
+        if (BuildConfig.DEBUG) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "${InputResolver.formatDisplayUrl(currentUrl)} | ${loadProgress}% | err=$lastDebugError",
+                    color = ThemeTokens.Primary
                 )
+            }
         }
 
         if (isLoading && pageErrorMessage == null && sslErrorMessage == null) {

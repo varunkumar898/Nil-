@@ -91,6 +91,13 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val statusBanner by viewModel.statusBanner.collectAsState()
 
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        val pkg = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(context)
+        val major = pkg?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
+        if (pkg == null || major in 1..89) {
+            viewModel.showMessage("System WebView is outdated (${pkg?.versionName ?: "missing"}). Update Android System WebView in Play Store.")
+        }
+    }
     var showInlineKeyboard by remember { mutableStateOf(false) }
     var isPinMode by remember { mutableStateOf(false) }
     var showProfileDrawer by remember { mutableStateOf(false) }

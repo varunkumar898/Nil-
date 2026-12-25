@@ -29,7 +29,21 @@ class AdBlockMatcher(
 
     fun isExternalAppRedirect(url: String): Boolean {
         val lower = url.trim().lowercase()
-        return !lower.startsWith("http://") && !lower.startsWith("https://")
+        if (lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.startsWith("about:") ||
+            lower.startsWith("data:") ||
+            lower.startsWith("blob:")
+        ) {
+            return false
+        }
+        return true
+    }
+
+    fun isSameSite(urlA: String, urlB: String): Boolean {
+        val hostA = extractHost(urlA.lowercase()) ?: return false
+        val hostB = extractHost(urlB.lowercase()) ?: return false
+        return hostA == hostB || hostA.endsWith(".$hostB") || hostB.endsWith(".$hostA")
     }
 
     private fun extractHost(url: String): String? {
