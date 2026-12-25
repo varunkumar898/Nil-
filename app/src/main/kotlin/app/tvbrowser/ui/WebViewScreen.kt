@@ -160,7 +160,7 @@ fun WebViewScreen(
             if (startMode == SiteMode.DESKTOP) {
                 setInitialScale(((screenWidthPx * 100) / 1920).coerceIn(50, 150))
             }
-            settings.apply {
+            this.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
