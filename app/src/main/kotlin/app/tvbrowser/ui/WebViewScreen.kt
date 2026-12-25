@@ -16,6 +16,7 @@ import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
@@ -62,6 +63,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.tvbrowser.BuildConfig
 import app.tvbrowser.data.SiteMode
 import app.tvbrowser.data.UserSettings
@@ -99,6 +102,7 @@ fun WebViewScreen(
     var pendingSslHandler by remember { mutableStateOf<SslErrorHandler?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var pendingDrmRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     var showUrlBar by remember { mutableStateOf(false) }
     var showWebKeyboard by remember { mutableStateOf(false) }
     val menuFocusRequester = remember { FocusRequester() }
@@ -480,6 +484,21 @@ fun WebViewScreen(
                                 return true
                             }
 
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                if (request == null) return
+                                val wantsDrm = request.resources?.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID) == true
+                                if (!wantsDrm) {
+                                    request.deny()
+                                    return
+                                }
+                                val domain = SiteMode.normalizeDomain(currentUrl)
+                                if (domain in settings.drmAllowedDomains) {
+                                    request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+                                } else {
+                                    pendingDrmRequest = request
+                                }
+                            }
+
                             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                                 customFullscreenView = view
                                 customViewCallback = callback
@@ -634,11 +653,53 @@ fun WebViewScreen(
             }
         }
 
+        pendingDrmRequest?.let { req ->
+            val denyFocus = remember { FocusRequester() }
+            LaunchedEffect(req) { runCatching { denyFocus.requestFocus() } }
+            Dialog(
+                onDismissRequest = {
+                    req.deny()
+                    pendingDrmRequest = null
+                },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.5f)
+                        .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(20.dp))
+                        .border(2.dp, ThemeTokens.PrimaryContainer, RoundedCornerShape(20.dp))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = "Protected media permission",
+                        color = ThemeTokens.Primary
+                    )
+                    Text(
+                        text = "Allow ${SiteMode.normalizeDomain(currentUrl)} to play DRM-protected video?",
+                        color = ThemeTokens.OnSurface
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BrowserBarButton("Deny", modifier = Modifier.focusRequester(denyFocus)) {
+                            req.deny()
+                            pendingDrmRequest = null
+                        }
+                        BrowserBarButton("Allow", highlighted = true) {
+                            onAllowDrm(currentUrl)
+                            req.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+                            pendingDrmRequest = null
+                        }
+                    }
+                }
+            }
+        }
+
         customFullscreenView?.let { fsView ->
             AndroidView(
                 modifier = Modifier.fillMaxSize().background(Color.Black),
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
+                        keepScreenOn = true
                         (fsView.parent as? ViewGroup)?.removeView(fsView)
                         addView(fsView)
                     }
