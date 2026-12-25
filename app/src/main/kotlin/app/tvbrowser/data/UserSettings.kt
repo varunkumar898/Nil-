@@ -78,7 +78,6 @@ enum class SearchEngine(
     GOOGLE("Google", "https://www.google.com/search?q=%s"),
     BRAVE("Brave", "https://search.brave.com/search?q=%s"),
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q=%s"),
-    BING("Bing", "https://www.bing.com/search?q=%s"),
     STARTPAGE("Startpage", "https://www.startpage.com/do/search?query=%s")
 }
 

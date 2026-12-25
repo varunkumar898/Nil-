@@ -67,90 +67,44 @@ class SearchRepository @Inject constructor() {
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val results = mutableListOf<TvSearchResult>()
 
-        // 1. Primary: Desktop PC organic search via Bing (b_algo blocks only, zero b_ad paid ads)
+        // 1. Primary: DuckDuckGo HTML organic results with full desktop headers
         runCatching {
             val req = Request.Builder()
-                .url("https://www.bing.com/search?q=$encoded&setlang=en")
+                .url("https://html.duckduckgo.com/html/?q=$encoded")
                 .header("User-Agent", desktopUa)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .build()
             client.newCall(req).execute().use { resp ->
                 val html = resp.body?.string() ?: return@use
-                val algoRegex = Regex(
-                    """<li class="b_algo"[^>]*>(.*?)</li>""",
-                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-                )
-                val titleLinkRegex = Regex(
-                    """<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+                val linkRegex = Regex(
+                    """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
                     setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
                 )
                 val snippetRegex = Regex(
-                    """<p[^>]*>(.*?)</p>""",
+                    """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""",
                     setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
                 )
-                for (match in algoRegex.findAll(html)) {
-                    val block = match.groupValues[1]
-                    val linkMatch = titleLinkRegex.find(block) ?: continue
-                    val rawUrl = linkMatch.groupValues[1]
-                    if (!rawUrl.startsWith("http") || rawUrl.contains("bing.com/aclick")) continue
-                    val title = stripHtml(linkMatch.groupValues[2])
-                    val snippet = snippetRegex.find(block)?.groupValues?.get(1)?.let { stripHtml(it) }.orEmpty()
-                    if (title.isNotBlank() && results.none { it.url == rawUrl }) {
+                val links = linkRegex.findAll(html).toList()
+                val snippets = snippetRegex.findAll(html).toList()
+                for (i in links.indices) {
+                    val rawHref = links[i].groupValues[1]
+                    if (rawHref.contains("/y.js") || rawHref.contains("ad_domain=")) continue
+                    val cleanUrl = decodeDuckDuckGoUrl(rawHref)
+                    if (!cleanUrl.startsWith("http")) continue
+                    val title = stripHtml(links[i].groupValues[2])
+                    val snippet = if (i < snippets.size) stripHtml(snippets[i].groupValues[1]) else ""
+                    if (title.isNotBlank() && results.none { it.url == cleanUrl }) {
                         results.add(
                             TvSearchResult(
                                 title = title,
-                                url = rawUrl,
-                                snippet = snippet.ifBlank { rawUrl },
-                                category = classifyCategory(rawUrl, title)
+                                url = cleanUrl,
+                                snippet = snippet.ifBlank { cleanUrl },
+                                category = classifyCategory(cleanUrl, title)
                             )
                         )
                     }
                     if (results.size >= 20) break
-                }
-            }
-        }
-
-        // 2. Secondary: DuckDuckGo HTML organic results with full desktop headers
-        if (results.size < 3) {
-            runCatching {
-                val req = Request.Builder()
-                    .url("https://html.duckduckgo.com/html/?q=$encoded")
-                    .header("User-Agent", desktopUa)
-                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    .header("Accept-Language", "en-US,en;q=0.9")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val html = resp.body?.string() ?: return@use
-                    val linkRegex = Regex(
-                        """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
-                        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-                    )
-                    val snippetRegex = Regex(
-                        """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""",
-                        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-                    )
-                    val links = linkRegex.findAll(html).toList()
-                    val snippets = snippetRegex.findAll(html).toList()
-                    for (i in links.indices) {
-                        val rawHref = links[i].groupValues[1]
-                        if (rawHref.contains("/y.js") || rawHref.contains("ad_domain=")) continue
-                        val cleanUrl = decodeDuckDuckGoUrl(rawHref)
-                        if (!cleanUrl.startsWith("http")) continue
-                        val title = stripHtml(links[i].groupValues[2])
-                        val snippet = if (i < snippets.size) stripHtml(snippets[i].groupValues[1]) else ""
-                        if (title.isNotBlank() && results.none { it.url == cleanUrl }) {
-                            results.add(
-                                TvSearchResult(
-                                    title = title,
-                                    url = cleanUrl,
-                                    snippet = snippet.ifBlank { cleanUrl },
-                                    category = classifyCategory(cleanUrl, title)
-                                )
-                            )
-                        }
-                        if (results.size >= 20) break
-                    }
                 }
             }
         }

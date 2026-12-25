@@ -930,7 +930,6 @@ private fun OrganicResultCard(
         when {
             host.contains("youtube") -> "YouTube"
             host.contains("wikipedia") -> "Wikipedia"
-            host.contains("bing") -> "Bing Images"
             host.contains("reddit") -> "Reddit"
             host.contains("archive") -> "Archive.org"
             else -> host.substringBefore('.').replaceFirstChar { it.uppercase() }

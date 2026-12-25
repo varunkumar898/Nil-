@@ -61,4 +61,14 @@ class InputResolverTest {
         assertEquals("youtube.com/watch?v=123", InputResolver.formatDisplayUrl("https://www.youtube.com/watch?v=123"))
         assertEquals("example.org", InputResolver.formatDisplayUrl("http://example.org/"))
     }
+
+    @Test
+    fun `engine list excludes Bing and only contains allowed engines`() {
+        val labels = SearchEngine.entries.map { it.label }.toSet()
+        assertEquals(setOf("Nil Search", "Google", "Brave", "DuckDuckGo", "Startpage"), labels)
+        SearchEngine.entries.forEach { engine ->
+            val combined = "${engine.name} ${engine.label} ${engine.searchTemplate}".lowercase()
+            assertTrue("Unexpected bing reference in ${engine.name}", !combined.contains("bing"))
+        }
+    }
 }
