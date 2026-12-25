@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -19,6 +20,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -82,6 +84,8 @@ fun WebViewScreen(
     var currentUrl by remember { mutableStateOf(initialUrl) }
     var currentTitle by remember { mutableStateOf<String?>(null) }
     var sslErrorMessage by remember { mutableStateOf<String?>(null) }
+    var pageErrorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
     var pendingSslHandler by remember { mutableStateOf<SslErrorHandler?>(null) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -108,6 +112,7 @@ fun WebViewScreen(
                 return null
             }
         }.apply {
+            setBackgroundColor(0xFF131411.toInt())
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -117,7 +122,8 @@ fun WebViewScreen(
             }
             settings.apply {
                 javaScriptEnabled = true
-                domStorageEnabled = !incognitoMode
+                domStorageEnabled = true
+                databaseEnabled = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
@@ -131,8 +137,8 @@ fun WebViewScreen(
                 allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                setSupportMultipleWindows(true)
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                setSupportMultipleWindows(false)
                 javaScriptCanOpenWindowsAutomatically = false
                 mediaPlaybackRequiresUserGesture = true
                 @Suppress("DEPRECATION")
@@ -206,7 +212,34 @@ fun WebViewScreen(
                 false
             }
     ) {
-        if (sslErrorMessage != null) {
+        if (pageErrorMessage != null) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Page could not load",
+                        color = ThemeTokens.Error
+                    )
+                    Text(
+                        text = pageErrorMessage ?: "Check your TV internet connection.",
+                        color = ThemeTokens.Muted
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BrowserBarButton("Retry", highlighted = true) {
+                            pageErrorMessage = null
+                            isLoading = true
+                            webView.reload()
+                        }
+                        BrowserBarButton("Home") { onExitToHome() }
+                    }
+                }
+            }
+        } else if (sslErrorMessage != null) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(32.dp),
                 contentAlignment = Alignment.Center
@@ -290,7 +323,25 @@ fun WebViewScreen(
                                 return super.shouldInterceptRequest(view, request)
                             }
 
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                isLoading = true
+                                pageErrorMessage = null
+                                if (url != null) currentUrl = url
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    isLoading = false
+                                    pageErrorMessage = error?.description?.toString() ?: "Unable to reach website."
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                isLoading = false
                                 if (url != null) {
                                     currentUrl = url
                                     onVisit(url, view?.title)
@@ -356,6 +407,9 @@ fun WebViewScreen(
                         }
 
                         webView.webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                if (newProgress >= 85) isLoading = false
+                            }
                             override fun onCreateWindow(
                                 view: WebView?,
                                 isDialog: Boolean,
@@ -413,6 +467,16 @@ fun WebViewScreen(
                         webView
                     }
                 )
+        }
+
+        if (isLoading && pageErrorMessage == null && sslErrorMessage == null) {
+            Box(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
+                    .background(ThemeTokens.SurfaceContainerLow.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Text(text = "Loading...", color = ThemeTokens.Primary)
+            }
         }
 
         AnimatedVisibility(
