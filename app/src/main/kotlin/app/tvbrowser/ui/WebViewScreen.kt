@@ -137,7 +137,7 @@ fun WebViewScreen(
                 allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 setSupportMultipleWindows(false)
                 javaScriptCanOpenWindowsAutomatically = false
                 mediaPlaybackRequiresUserGesture = true
@@ -240,6 +240,10 @@ fun WebViewScreen(
                 }
             }
         } else if (sslErrorMessage != null) {
+            val goBackFocus = remember { FocusRequester() }
+            LaunchedEffect(sslErrorMessage) {
+                runCatching { goBackFocus.requestFocus() }
+            }
             Box(
                 modifier = Modifier.fillMaxSize().padding(32.dp),
                 contentAlignment = Alignment.Center
@@ -257,7 +261,11 @@ fun WebViewScreen(
                         color = ThemeTokens.Muted
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BrowserBarButton("Go Back", highlighted = true) {
+                        BrowserBarButton(
+                            label = "Go Back",
+                            highlighted = true,
+                            modifier = Modifier.focusRequester(goBackFocus)
+                        ) {
                             pendingSslHandler?.cancel()
                             pendingSslHandler = null
                             sslErrorMessage = null
@@ -383,7 +391,9 @@ fun WebViewScreen(
                                 handler: SslErrorHandler?,
                                 error: SslError?
                             ) {
-                                handler?.proceed()
+                                isLoading = false
+                                pendingSslHandler = handler
+                                sslErrorMessage = "Site certificate is untrusted (${error?.primaryError ?: 0})."
                             }
 
                             override fun onSafeBrowsingHit(
