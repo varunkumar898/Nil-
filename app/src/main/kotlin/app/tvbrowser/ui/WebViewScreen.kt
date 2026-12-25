@@ -88,9 +88,10 @@ fun WebViewScreen(
     initialUrl: String,
     settings: UserSettings,
     adBlockMatcher: AdBlockMatcher,
-    onPinSite: (url: String, title: String?) -> Unit,
+    onPinSite: (url: String, title: String?, mode: SiteMode, zoom: Int) -> Unit,
     onVisit: (url: String, title: String?) -> Unit = { _, _ -> },
     onChangeSiteMode: (url: String, mode: SiteMode) -> Unit = { _, _ -> },
+    onChangeSiteZoom: (url: String, zoom: Int) -> Unit = { _, _ -> },
     onAllowDrm: (url: String) -> Unit = {},
     onBlockedRedirect: (String) -> Unit,
     onExitToHome: () -> Unit
@@ -104,6 +105,9 @@ fun WebViewScreen(
     var currentMode by remember(currentUrl, settings.domainSiteModes) {
         mutableStateOf(settings.siteModeFor(currentUrl))
     }
+    var currentZoom by remember(currentUrl, settings.domainZooms) {
+        mutableStateOf(settings.zoomFor(currentUrl))
+    }
     var currentTitle by remember { mutableStateOf<String?>(null) }
     var sslErrorMessage by remember { mutableStateOf<String?>(null) }
     var pageErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -114,7 +118,7 @@ fun WebViewScreen(
     var pendingDrmRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     var showUrlBar by remember { mutableStateOf(false) }
     var showWebKeyboard by remember { mutableStateOf(false) }
-    var cursorMode by remember { mutableStateOf(false) }
+    var cursorMode by remember(initialUrl) { mutableStateOf(startMode == SiteMode.DESKTOP) }
     var cursorX by remember { mutableFloatStateOf(400f) }
     var cursorY by remember { mutableFloatStateOf(300f) }
     var showMenuHint by remember { mutableStateOf(true) }
@@ -152,6 +156,10 @@ fun WebViewScreen(
             if (BuildConfig.DEBUG) {
                 WebView.setWebContentsDebuggingEnabled(true)
             }
+            val screenWidthPx = context.resources.displayMetrics.widthPixels
+            if (startMode == SiteMode.DESKTOP) {
+                setInitialScale(((screenWidthPx * 100) / 1920).coerceIn(50, 150))
+            }
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -159,7 +167,7 @@ fun WebViewScreen(
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
-                textZoom = 100
+                textZoom = currentZoom
                 builtInZoomControls = false
                 displayZoomControls = false
                 userAgentString = startMode.userAgent
@@ -204,14 +212,14 @@ fun WebViewScreen(
     BackHandler {
         when {
             showUrlBar -> showUrlBar = false
-            showWebKeyboard -> {
-                showWebKeyboard = false
-                webView.evaluateJavascript("document.activeElement && document.activeElement.blur();", null)
-            }
             customFullscreenView != null -> {
                 customViewCallback?.onCustomViewHidden()
                 customFullscreenView = null
                 customViewCallback = null
+            }
+            showWebKeyboard -> {
+                showWebKeyboard = false
+                webView.evaluateJavascript("document.activeElement && document.activeElement.blur();", null)
             }
             sslErrorMessage != null -> {
                 pendingSslHandler?.cancel()
@@ -241,7 +249,7 @@ fun WebViewScreen(
                         return@onPreviewKeyEvent true
                     }
                     if (cursorMode && !showUrlBar && !showWebKeyboard && customFullscreenView == null) {
-                        val step = 36f
+                        val step = (24f + native.repeatCount * 8f).coerceAtMost(72f)
                         val maxW = webView.width.toFloat().coerceAtLeast(200f)
                         val maxH = webView.height.toFloat().coerceAtLeast(200f)
                         when (native.keyCode) {
@@ -434,20 +442,6 @@ fun WebViewScreen(
                                     onVisit(url, view?.title)
                                 }
                                 currentTitle = view?.title
-                                if (view != null && currentMode != SiteMode.TV) {
-                                    view.evaluateJavascript(
-                                        """
-                                        (function(){
-                                          var m=document.querySelector('meta[name="viewport"]');
-                                          if(!m){m=document.createElement('meta');m.name='viewport';m.content='width=device-width, initial-scale=1.0';document.head&&document.head.appendChild(m);}
-                                          var fit=document.createElement('style');
-                                          fit.textContent='html,body{max-width:100vw !important;overflow-x:hidden !important;}';
-                                          (document.head||document.documentElement).appendChild(fit);
-                                        })();
-                                        """.trimIndent(),
-                                        null
-                                    )
-                                }
                                 if (adBlockerEnabled && view != null) {
                                     view.evaluateJavascript(
                                         """
@@ -625,8 +619,18 @@ fun WebViewScreen(
                     webView.loadUrl(nextUrl)
                     showUrlBar = false
                 }
+                BrowserBarButton("Zoom -") {
+                    currentZoom = (currentZoom - 15).coerceAtLeast(60)
+                    webView.settings.textZoom = currentZoom
+                    onChangeSiteZoom(currentUrl, currentZoom)
+                }
+                BrowserBarButton("Zoom +") {
+                    currentZoom = (currentZoom + 15).coerceAtMost(200)
+                    webView.settings.textZoom = currentZoom
+                    onChangeSiteZoom(currentUrl, currentZoom)
+                }
                 BrowserBarButton("Pin", modifier = Modifier.focusRequester(menuFocusRequester)) {
-                    onPinSite(currentUrl, currentTitle)
+                    onPinSite(currentUrl, currentTitle, currentMode, currentZoom)
                     showUrlBar = false
                 }
                 BrowserBarButton("Home", highlighted = true) { onExitToHome() }
@@ -766,7 +770,7 @@ fun WebViewScreen(
                         color = ThemeTokens.Primary
                     )
                     Text(
-                        text = "Allow ${SiteMode.normalizeDomain(currentUrl)} to play DRM-protected video?",
+                        text = "Allow ${SiteMode.normalizeDomain(currentUrl)} to play DRM-protected video? Note: paid streaming services (Netflix, Prime Video, Disney+) may refuse WebViews; use their TV app.",
                         color = ThemeTokens.OnSurface
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

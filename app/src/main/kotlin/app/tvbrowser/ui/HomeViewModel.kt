@@ -181,7 +181,12 @@ class HomeViewModel @Inject constructor(
         _activeUrl.value = null
     }
 
-    fun pinSite(rawUrl: String, pageTitle: String?) {
+    fun pinSite(
+        rawUrl: String,
+        pageTitle: String?,
+        mode: SiteMode? = null,
+        zoom: Int? = null
+    ) {
         val cleanHost = InputResolver.formatDisplayUrl(rawUrl).substringBefore('/')
         if (cleanHost.isEmpty()) return
         val normalizedUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
@@ -191,16 +196,52 @@ class HomeViewModel @Inject constructor(
         }
         val title = pageTitle?.takeIf { it.isNotBlank() }
             ?: cleanHost.substringBefore('.').replaceFirstChar { it.uppercase() }
+        val resolvedMode = mode ?: settings.value.siteModeFor(normalizedUrl)
+        val resolvedZoom = zoom ?: settings.value.zoomFor(normalizedUrl)
 
         viewModelScope.launch {
             val existing = pinDao.findByUrl(normalizedUrl)
             if (existing == null) {
-                pinDao.insert(Pin(title = title, url = normalizedUrl, order = pins.value.size))
+                pinDao.insert(
+                    Pin(
+                        title = title,
+                        url = normalizedUrl,
+                        order = pins.value.size,
+                        siteMode = resolvedMode.name,
+                        zoomPercent = resolvedZoom
+                    )
+                )
                 _statusBanner.value = "Pinned $title"
             } else {
-                _statusBanner.value = "$title already pinned"
+                pinDao.update(existing.copy(title = title, siteMode = resolvedMode.name, zoomPercent = resolvedZoom))
+                _statusBanner.value = "Updated pin $title"
             }
         }
+    }
+
+    fun renamePin(pin: Pin, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch { pinDao.update(pin.copy(title = trimmed)) }
+    }
+
+    fun cyclePinMode(pin: Pin) {
+        val modes = SiteMode.entries
+        val current = runCatching { SiteMode.valueOf(pin.siteMode) }.getOrDefault(SiteMode.DESKTOP)
+        val next = modes[(modes.indexOf(current) + 1) % modes.size]
+        viewModelScope.launch {
+            pinDao.update(pin.copy(siteMode = next.name))
+            settingsRepository.setDomainSiteMode(pin.url, next)
+        }
+    }
+
+    fun openPin(pin: Pin) {
+        val mode = runCatching { SiteMode.valueOf(pin.siteMode) }.getOrDefault(SiteMode.DESKTOP)
+        viewModelScope.launch {
+            settingsRepository.setDomainSiteMode(pin.url, mode)
+            settingsRepository.setDomainZoom(pin.url, pin.zoomPercent)
+        }
+        openUrl(pin.url, pin.title)
     }
 
     fun removePin(pin: Pin) {
@@ -221,6 +262,10 @@ class HomeViewModel @Inject constructor(
 
     fun setSiteMode(url: String, mode: SiteMode) {
         viewModelScope.launch { settingsRepository.setDomainSiteMode(url, mode) }
+    }
+
+    fun setSiteZoom(url: String, zoomPercent: Int) {
+        viewModelScope.launch { settingsRepository.setDomainZoom(url, zoomPercent) }
     }
 
     fun allowDrmForDomain(url: String) {

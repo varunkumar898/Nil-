@@ -96,11 +96,17 @@ data class UserSettings(
     val autoCorrectEnabled: Boolean = false,
     val recentItems: List<RecentItem> = emptyList(),
     val domainSiteModes: Map<String, SiteMode> = emptyMap(),
+    val domainZooms: Map<String, Int> = emptyMap(),
     val drmAllowedDomains: Set<String> = emptySet()
 ) {
     fun siteModeFor(url: String): SiteMode {
         val domain = SiteMode.normalizeDomain(url)
         return domainSiteModes[domain] ?: SiteMode.defaultForDomain(domain)
+    }
+
+    fun zoomFor(url: String): Int {
+        val domain = SiteMode.normalizeDomain(url)
+        return domainZooms[domain] ?: 100
     }
 }
 
@@ -117,6 +123,7 @@ class SettingsRepository @Inject constructor(
         val AUTOCORRECT = booleanPreferencesKey("autocorrect")
         val RECENT = stringPreferencesKey("recent_items")
         val DOMAIN_MODES = stringPreferencesKey("domain_site_modes")
+        val DOMAIN_ZOOMS = stringPreferencesKey("domain_zooms")
         val DRM_DOMAINS = stringPreferencesKey("drm_allowed_domains")
     }
 
@@ -135,6 +142,14 @@ class SettingsRepository @Inject constructor(
             .mapNotNull { line ->
                 val parts = line.split("=", limit = 2)
                 runCatching { parts[0] to SiteMode.valueOf(parts[1]) }.getOrNull()
+            }
+            .toMap()
+        val domainZooms = (prefs[Keys.DOMAIN_ZOOMS] ?: "")
+            .split("\n")
+            .filter { it.contains("=") }
+            .mapNotNull { line ->
+                val parts = line.split("=", limit = 2)
+                parts[1].toIntOrNull()?.let { parts[0] to it }
             }
             .toMap()
         val drmDomains = (prefs[Keys.DRM_DOMAINS] ?: "")
@@ -156,8 +171,26 @@ class SettingsRepository @Inject constructor(
             autoCorrectEnabled = prefs[Keys.AUTOCORRECT] ?: false,
             recentItems = recents,
             domainSiteModes = domainModes,
+            domainZooms = domainZooms,
             drmAllowedDomains = drmDomains
         )
+    }
+
+    suspend fun setDomainZoom(urlOrDomain: String, zoomPercent: Int) {
+        val domain = SiteMode.normalizeDomain(urlOrDomain)
+        if (domain.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.DOMAIN_ZOOMS] ?: "")
+                .split("\n")
+                .filter { it.contains("=") }
+                .associate {
+                    val p = it.split("=", limit = 2)
+                    p[0] to p[1]
+                }
+                .toMutableMap()
+            current[domain] = zoomPercent.coerceIn(50, 200).toString()
+            prefs[Keys.DOMAIN_ZOOMS] = current.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        }
     }
 
     suspend fun setDomainSiteMode(urlOrDomain: String, mode: SiteMode) {

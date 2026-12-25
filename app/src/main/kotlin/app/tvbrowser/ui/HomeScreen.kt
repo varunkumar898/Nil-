@@ -94,6 +94,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     var showInlineKeyboard by remember { mutableStateOf(false) }
     var isPinMode by remember { mutableStateOf(false) }
     var showProfileDrawer by remember { mutableStateOf(false) }
+    var editingPin by remember { mutableStateOf<Pin?>(null) }
     var queryBuffer by remember { mutableStateOf("") }
 
     val voiceLauncher = rememberLauncherForActivityResult(
@@ -116,9 +117,10 @@ fun HomeScreen(viewModel: HomeViewModel) {
             initialUrl = activeUrl!!,
             settings = settings,
             adBlockMatcher = viewModel.adBlockMatcher,
-            onPinSite = { url, title -> viewModel.pinSite(url, title) },
+            onPinSite = { url, title, mode, zoom -> viewModel.pinSite(url, title, mode, zoom) },
             onVisit = { url, title -> viewModel.recordVisit(url, title) },
             onChangeSiteMode = { url, mode -> viewModel.setSiteMode(url, mode) },
+            onChangeSiteZoom = { url, zoom -> viewModel.setSiteZoom(url, zoom) },
             onAllowDrm = { url -> viewModel.allowDrmForDomain(url) },
             onBlockedRedirect = { url -> viewModel.notifyBlockedRedirect(url) },
             onExitToHome = { viewModel.closeBrowser() }
@@ -209,7 +211,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PinnedSitesGrid(
                         pins = pins,
-                        onOpenPin = { pin -> viewModel.openUrl(pin.url, pin.title) },
+                        onOpenPin = { pin -> viewModel.openPin(pin) },
+                        onLongPressPin = { pin -> editingPin = pin },
                         onAddPortal = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
@@ -309,6 +312,58 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
+        }
+
+        editingPin?.let { pin ->
+            val removeFocus = remember { FocusRequester() }
+            LaunchedEffect(pin.id) { runCatching { removeFocus.requestFocus() } }
+            Dialog(
+                onDismissRequest = { editingPin = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.45f)
+                        .background(ThemeTokens.SurfaceContainerLow, RoundedCornerShape(20.dp))
+                        .border(2.dp, Color(settings.accentColor.hex), RoundedCornerShape(20.dp))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "${pin.title} (${pin.siteMode})",
+                        color = Color(settings.accentColor.hex),
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    DrawerChip(
+                        label = "Change Mode (${pin.siteMode})",
+                        selected = false,
+                        accentColor = Color(settings.accentColor.hex),
+                        modifier = Modifier.focusRequester(removeFocus),
+                        onClick = {
+                            viewModel.cyclePinMode(pin)
+                            editingPin = null
+                        }
+                    )
+                    DrawerChip(
+                        label = "Rename (add ' TV')",
+                        selected = false,
+                        accentColor = Color(settings.accentColor.hex),
+                        onClick = {
+                            viewModel.renamePin(pin, "${pin.title} TV")
+                            editingPin = null
+                        }
+                    )
+                    DrawerChip(
+                        label = "Remove Pin",
+                        selected = false,
+                        accentColor = ThemeTokens.Error,
+                        onClick = {
+                            viewModel.removePin(pin)
+                            editingPin = null
+                        }
+                    )
+                }
+            }
         }
 
         availableUpdate?.let { release ->
@@ -511,6 +566,7 @@ private fun OmnibarButton(
 private fun PinnedSitesGrid(
     pins: List<Pin>,
     onOpenPin: (Pin) -> Unit,
+    onLongPressPin: (Pin) -> Unit,
     onAddPortal: () -> Unit
 ) {
     LazyVerticalGrid(
@@ -520,7 +576,11 @@ private fun PinnedSitesGrid(
         modifier = Modifier.fillMaxWidth().height(160.dp)
     ) {
         items(pins, key = { it.id }) { pin ->
-            PinTile(pin = pin, onClick = { onOpenPin(pin) })
+            PinTile(
+                pin = pin,
+                onClick = { onOpenPin(pin) },
+                onLongClick = { onLongPressPin(pin) }
+            )
         }
         item {
             AddTile(onClick = onAddPortal)
@@ -528,8 +588,9 @@ private fun PinnedSitesGrid(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PinTile(pin: Pin, onClick: () -> Unit) {
+private fun PinTile(pin: Pin, onClick: () -> Unit, onLongClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
@@ -545,7 +606,10 @@ private fun PinTile(pin: Pin, onClick: () -> Unit) {
                 shape = RoundedCornerShape(ThemeTokens.CornerRadius)
             )
             .onFocusChanged { focused = it.isFocused }
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = { onClick() },
+                onLongClick = { onLongClick() }
+            )
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

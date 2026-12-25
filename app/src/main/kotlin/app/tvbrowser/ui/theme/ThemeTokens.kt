@@ -26,8 +26,8 @@ object ThemeTokens {
     const val HeadlineFont = "epilogue"
     const val BodyFont = "space_grotesk"
     val HeadlineSize = 24.sp
-    val BodySize = 16.sp
-    val SmallLabelSize = 14.sp
+    val BodySize = 18.sp
+    val SmallLabelSize = 18.sp
 
     // Layout tokens (compact TV overscan so UI fills the full screen)
     val OverscanMargin = 24.dp

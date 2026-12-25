@@ -23,7 +23,18 @@ class SiteModeTest {
 
     @Test
     fun `per-domain override is respected`() {
-        val settings = UserSettings(domainSiteModes = mapOf("youtube.com" to SiteMode.DESKTOP))
+        val settings = UserSettings(
+            domainSiteModes = mapOf("youtube.com" to SiteMode.DESKTOP),
+            domainZooms = mapOf("example.com" to 130)
+        )
         assertEquals(SiteMode.DESKTOP, settings.siteModeFor("https://www.youtube.com"))
+        assertEquals(130, settings.zoomFor("https://www.example.com/page"))
+        assertEquals(100, settings.zoomFor("https://other.org"))
+    }
+
+    @Test
+    fun `domain normalization strips scheme www m and port`() {
+        assertEquals("youtube.com", SiteMode.normalizeDomain("https://m.youtube.com:443/watch?v=1"))
+        assertEquals("example.org", SiteMode.normalizeDomain("http://www.example.org/test"))
     }
 }

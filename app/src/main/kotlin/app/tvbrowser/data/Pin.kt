@@ -9,5 +9,7 @@ data class Pin(
     val title: String,
     val url: String,
     val order: Int = 0,
-    val faviconPath: String? = null
+    val faviconPath: String? = null,
+    val siteMode: String = SiteMode.DESKTOP.name,
+    val zoomPercent: Int = 100
 )
