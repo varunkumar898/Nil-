@@ -57,6 +57,9 @@ class HomeViewModel @Inject constructor(
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
+    private val _lastFocusedResultUrl = MutableStateFlow<String?>(null)
+    val lastFocusedResultUrl: StateFlow<String?> = _lastFocusedResultUrl.asStateFlow()
+
     private val _suggestions = MutableStateFlow<List<String>>(emptyList())
     val suggestions: StateFlow<List<String>> = _suggestions.asStateFlow()
 
@@ -67,6 +70,8 @@ class HomeViewModel @Inject constructor(
     val pendingSettingsUpdate: StateFlow<OtaRelease?> = _pendingSettingsUpdate.asStateFlow()
 
     private var suggestJob: Job? = null
+    private var searchJob: Job? = null
+    private var lastSearchQuery: String = ""
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -95,16 +100,16 @@ class HomeViewModel @Inject constructor(
                 openUrl(target.url)
             }
             is NavigationTarget.Search -> {
+                searchJob?.cancel()
+                lastSearchQuery = target.query
+                _lastFocusedResultUrl.value = null
                 _searchFallbackUrl.value = target.searchUrl
                 _isSearching.value = true
-                viewModelScope.launch {
+                _searchResponse.value = TvSearchResponse(query = target.query, results = emptyList())
+                searchJob = viewModelScope.launch {
                     val response = searchRepository.search(target.query)
                     _isSearching.value = false
-                    if (response.results.isEmpty()) {
-                        _activeUrl.value = target.searchUrl
-                    } else {
-                        _searchResponse.value = response
-                    }
+                    _searchResponse.value = response
                 }
             }
             is NavigationTarget.BlockedScheme -> {
@@ -154,13 +159,30 @@ class HomeViewModel @Inject constructor(
         _availableUpdate.value = null
     }
 
-    fun clearSearchResults() {
-        _searchResponse.value = null
-        _searchFallbackUrl.value = null
+    fun retrySearch() {
+        if (lastSearchQuery.isNotBlank()) {
+            navigateToInput(lastSearchQuery)
+        }
     }
 
-    fun openUrl(url: String, title: String? = null) {
+    fun clearSearchResults() {
+        searchJob?.cancel()
+        _isSearching.value = false
         _searchResponse.value = null
+        _searchFallbackUrl.value = null
+        _lastFocusedResultUrl.value = null
+    }
+
+    fun openSearchResult(url: String, title: String?) {
+        _lastFocusedResultUrl.value = url
+        openUrl(url, title, keepSearchResults = true)
+    }
+
+    fun openUrl(url: String, title: String? = null, keepSearchResults: Boolean = false) {
+        if (!keepSearchResults) {
+            _searchResponse.value = null
+            _lastFocusedResultUrl.value = null
+        }
         _activeUrl.value = url
         if (!settings.value.incognitoMode) {
             val label = title?.takeIf { it.isNotBlank() }

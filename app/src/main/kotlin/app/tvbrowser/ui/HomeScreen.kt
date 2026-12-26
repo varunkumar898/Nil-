@@ -85,6 +85,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val searchResponse by viewModel.searchResponse.collectAsState()
     val searchFallbackUrl by viewModel.searchFallbackUrl.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
+    val lastFocusedResultUrl by viewModel.lastFocusedResultUrl.collectAsState()
     val suggestions by viewModel.suggestions.collectAsState()
     val availableUpdate by viewModel.availableUpdate.collectAsState()
     val pendingSettingsUpdate by viewModel.pendingSettingsUpdate.collectAsState()
@@ -171,6 +172,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
         if (searchResponse != null && !showInlineKeyboard) {
             OrganicSearchResultsScreen(
                 response = searchResponse!!,
+                isSearching = isSearching,
+                lastFocusedUrl = lastFocusedResultUrl,
                 bgColor = Color(settings.theme.bgHex),
                 accentColor = Color(settings.accentColor.hex),
                 onEditSearch = {
@@ -178,7 +181,12 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     viewModel.clearSearchResults()
                     showInlineKeyboard = true
                 },
-                onOpenResult = { url, title -> viewModel.openUrl(url, title) },
+                onOpenResult = { url, title -> viewModel.openSearchResult(url, title) },
+                onRetrySearch = { viewModel.retrySearch() },
+                onSelectSuggestion = { query ->
+                    queryBuffer = query
+                    viewModel.navigateToInput(query)
+                },
                 onOpenProfile = { showProfileDrawer = true },
                 onBackHome = { viewModel.clearSearchResults() }
             )
@@ -803,17 +811,38 @@ private fun KeyButton(
 @Composable
 private fun OrganicSearchResultsScreen(
     response: TvSearchResponse,
+    isSearching: Boolean,
+    lastFocusedUrl: String?,
     bgColor: Color,
     accentColor: Color,
     onEditSearch: () -> Unit,
     onOpenResult: (String, String) -> Unit,
+    onRetrySearch: () -> Unit,
+    onSelectSuggestion: (String) -> Unit,
     onOpenProfile: () -> Unit,
     onBackHome: () -> Unit
 ) {
     var selectedCategory by remember(response.query) { mutableStateOf(SearchCategory.ALL) }
-    val visibleResults = remember(response, selectedCategory) {
-        if (selectedCategory == SearchCategory.ALL) response.results
-        else response.results.filter { it.category == selectedCategory }.ifEmpty { response.results }
+    val webResults = remember(response, selectedCategory) {
+        val base = response.results.filter { it.category != SearchCategory.IMAGES }
+        when (selectedCategory) {
+            SearchCategory.ALL -> base.ifEmpty { response.results }
+            SearchCategory.IMAGES -> response.results.filter { it.category == SearchCategory.IMAGES }
+            SearchCategory.VIDEOS -> response.results.filter { it.category == SearchCategory.VIDEOS }
+        }
+    }
+    val imageResults = remember(response) {
+        response.results.filter { it.category == SearchCategory.IMAGES }.take(8)
+    }
+    val retryFocusRequester = remember { FocusRequester() }
+    val restoreFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(response.query, response.results.size, lastFocusedUrl, isSearching) {
+        if (!isSearching && lastFocusedUrl != null && response.results.any { it.url == lastFocusedUrl }) {
+            runCatching { restoreFocusRequester.requestFocus() }
+        } else if (!isSearching && (response.errorMessage != null || response.results.isEmpty())) {
+            runCatching { retryFocusRequester.requestFocus() }
+        }
     }
 
     Column(
@@ -897,21 +926,166 @@ private fun OrganicSearchResultsScreen(
             }
         }
 
-        // Vertical stack of 5 visible capsules; pressing Down smoothly scrolls to show more results
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(visibleResults) { item ->
-                OrganicResultCard(
-                    item = item,
-                    accentColor = accentColor,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { onOpenResult(item.url, item.title) }
-                )
+        when {
+            isSearching -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(color = accentColor)
+                        Text(
+                            text = "Searching Nil Search...",
+                            color = ThemeTokens.OnSurface,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                }
+            }
+
+            response.errorMessage != null -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = response.errorMessage,
+                            color = ThemeTokens.OnSurface,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        DrawerChip(
+                            label = "Retry",
+                            selected = true,
+                            accentColor = accentColor,
+                            onClick = onRetrySearch,
+                            modifier = Modifier.focusRequester(retryFocusRequester)
+                        )
+                    }
+                }
+            }
+
+            response.results.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "No results found for \"${response.query}\"",
+                            color = ThemeTokens.OnSurface,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        DrawerChip(
+                            label = "Retry",
+                            selected = true,
+                            accentColor = accentColor,
+                            onClick = onRetrySearch,
+                            modifier = Modifier.focusRequester(retryFocusRequester)
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // 1. Web results first
+                    items(webResults, key = { it.url }) { item ->
+                        val cardMod = if (item.url == lastFocusedUrl) {
+                            Modifier.fillMaxWidth().focusRequester(restoreFocusRequester)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
+                        OrganicResultCard(
+                            item = item,
+                            accentColor = accentColor,
+                            modifier = cardMod,
+                            onClick = { onOpenResult(item.url, item.title) }
+                        )
+                    }
+
+                    // 2. Optional row of image results
+                    if (selectedCategory == SearchCategory.ALL && imageResults.isNotEmpty()) {
+                        item(key = "image_row_header") {
+                            Text(
+                                text = "Images",
+                                color = accentColor,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                        item(key = "image_row") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(imageResults, key = { it.url }) { img ->
+                                    val cardMod = if (img.url == lastFocusedUrl) {
+                                        Modifier.width(260.dp).focusRequester(restoreFocusRequester)
+                                    } else {
+                                        Modifier.width(260.dp)
+                                    }
+                                    OrganicResultCard(
+                                        item = img,
+                                        accentColor = accentColor,
+                                        modifier = cardMod,
+                                        onClick = { onOpenResult(img.url, img.title) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Related searches
+                    if (response.suggestions.isNotEmpty()) {
+                        item(key = "related_header") {
+                            Text(
+                                text = "Related searches",
+                                color = accentColor,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                        item(key = "related_row") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(response.suggestions) { suggestion ->
+                                    DrawerChip(
+                                        label = suggestion,
+                                        selected = false,
+                                        accentColor = accentColor,
+                                        onClick = { onSelectSuggestion(suggestion) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
