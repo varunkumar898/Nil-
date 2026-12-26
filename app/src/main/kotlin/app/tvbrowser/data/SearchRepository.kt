@@ -1,10 +1,13 @@
 package app.tvbrowser.data
 
+import app.tvbrowser.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -21,41 +24,37 @@ data class TvSearchResult(
     val title: String,
     val url: String,
     val snippet: String,
-    val category: SearchCategory = SearchCategory.ALL
+    val category: SearchCategory = SearchCategory.ALL,
+    val imgSrc: String = ""
 )
 
 data class TvSearchResponse(
     val query: String,
-    val results: List<TvSearchResult>
+    val results: List<TvSearchResult>,
+    val suggestions: List<String> = emptyList(),
+    val errorMessage: String? = null
 )
 
 @Singleton
 class SearchRepository @Inject constructor() {
 
-    private val desktopUa =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-
     private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     suspend fun suggest(query: String): List<String> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
-        val encoded = URLEncoder.encode(trimmed, "UTF-8")
         runCatching {
             val req = Request.Builder()
-                .url("https://duckduckgo.com/ac/?q=$encoded&type=list")
-                .header("User-Agent", desktopUa)
+                .url(buildSearxngUrl(trimmed, BuildConfig.SEARXNG_BASE_URL))
+                .header("Accept", "application/json")
                 .build()
             client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
                 val body = resp.body?.string() ?: return@withContext emptyList()
-                val outer = JSONArray(body)
-                val items = outer.optJSONArray(1) ?: return@withContext emptyList()
-                (0 until minOf(items.length(), 5)).mapNotNull { i ->
-                    items.optString(i).takeIf { it.isNotBlank() }
-                }
+                parseSearxngJson(trimmed, body).suggestions.take(5)
             }
         }.getOrDefault(emptyList())
     }
@@ -64,120 +63,135 @@ class SearchRepository @Inject constructor() {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext TvSearchResponse(trimmed, emptyList())
 
-        val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        val results = mutableListOf<TvSearchResult>()
-
-        // 1. Primary: DuckDuckGo HTML organic results with full desktop headers
+        val requestUrl = buildSearxngUrl(trimmed, BuildConfig.SEARXNG_BASE_URL)
         runCatching {
             val req = Request.Builder()
-                .url("https://html.duckduckgo.com/html/?q=$encoded")
-                .header("User-Agent", desktopUa)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "en-US,en;q=0.9")
+                .url(requestUrl)
+                .header("Accept", "application/json")
                 .build()
             client.newCall(req).execute().use { resp ->
-                val html = resp.body?.string() ?: return@use
-                val linkRegex = Regex(
-                    """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
-                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-                )
-                val snippetRegex = Regex(
-                    """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""",
-                    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-                )
-                val links = linkRegex.findAll(html).toList()
-                val snippets = snippetRegex.findAll(html).toList()
-                for (i in links.indices) {
-                    val rawHref = links[i].groupValues[1]
-                    if (rawHref.contains("/y.js") || rawHref.contains("ad_domain=")) continue
-                    val cleanUrl = decodeDuckDuckGoUrl(rawHref)
-                    if (!cleanUrl.startsWith("http")) continue
-                    val title = stripHtml(links[i].groupValues[2])
-                    val snippet = if (i < snippets.size) stripHtml(snippets[i].groupValues[1]) else ""
-                    if (title.isNotBlank() && results.none { it.url == cleanUrl }) {
-                        results.add(
-                            TvSearchResult(
-                                title = title,
-                                url = cleanUrl,
-                                snippet = snippet.ifBlank { cleanUrl },
-                                category = classifyCategory(cleanUrl, title)
-                            )
-                        )
-                    }
-                    if (results.size >= 20) break
+                if (!resp.isSuccessful) {
+                    return@withContext TvSearchResponse(
+                        query = trimmed,
+                        results = emptyList(),
+                        errorMessage = "Search server returned HTTP ${resp.code}"
+                    )
                 }
+                val body = resp.body?.string().orEmpty()
+                parseSearxngJson(trimmed, body)
             }
+        }.getOrElse { err ->
+            TvSearchResponse(
+                query = trimmed,
+                results = emptyList(),
+                errorMessage = err.message ?: "Unable to reach Nil Search server"
+            )
+        }
+    }
+
+    companion object {
+        fun buildSearxngUrl(query: String, baseUrl: String = BuildConfig.SEARXNG_BASE_URL): String {
+            val cleanBase = baseUrl.trim().trimEnd('/')
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            return "$cleanBase/search?q=$encoded&format=json"
         }
 
-        // 3. Last fallback: Wikipedia OpenSearch
-        if (results.isEmpty()) {
-            runCatching {
-                val req = Request.Builder()
-                    .url("https://en.wikipedia.org/w/api.php?action=opensearch&search=$encoded&limit=10&format=json")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string() ?: return@use
-                    val arr = JSONArray(body)
-                    val titles = arr.optJSONArray(1) ?: JSONArray()
-                    val descs = arr.optJSONArray(2) ?: JSONArray()
-                    val urls = arr.optJSONArray(3) ?: JSONArray()
-                    for (i in 0 until minOf(titles.length(), urls.length())) {
-                        val t = titles.optString(i)
-                        val d = descs.optString(i)
-                        val u = urls.optString(i)
-                        if (u.startsWith("https://")) {
-                            results.add(
-                                TvSearchResult(
-                                    title = t,
-                                    url = u,
-                                    snippet = d.ifBlank { "Encyclopedia reference for $t." },
-                                    category = SearchCategory.ALL
-                                )
-                            )
+        fun unwrapRedirectUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return ""
+            val normalized = if (trimmed.startsWith("//")) "https:$trimmed" else trimmed
+            val lower = normalized.lowercase()
+            if (lower.contains("uddg=") || lower.contains("u=") || lower.contains("url=")) {
+                val queryPart = normalized.substringAfter('?', "")
+                for (param in queryPart.split('&')) {
+                    val key = param.substringBefore('=').lowercase()
+                    val value = param.substringAfter('=', "")
+                    if ((key == "uddg" || key == "url" || key == "u") && value.isNotBlank()) {
+                        val decoded = runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+                        if (decoded.startsWith("http://") || decoded.startsWith("https://")) {
+                            return decoded
                         }
                     }
                 }
             }
+            return normalized
         }
 
-        TvSearchResponse(
-            query = trimmed,
-            results = results.distinctBy { it.url }
-        )
-    }
+        fun parseSearxngJson(query: String, jsonBody: String): TvSearchResponse {
+            if (jsonBody.isBlank()) return TvSearchResponse(query, emptyList())
+            val root = runCatching { JSONObject(jsonBody) }.getOrNull()
+                ?: return TvSearchResponse(query, emptyList(), errorMessage = "Invalid search response")
 
-    private fun decodeDuckDuckGoUrl(rawHref: String): String {
-        val normalized = if (rawHref.startsWith("//")) "https:$rawHref" else rawHref
-        val uddgIndex = normalized.indexOf("uddg=")
-        if (uddgIndex != -1) {
-            val encoded = normalized.substring(uddgIndex + 5).substringBefore('&')
-            return runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(normalized)
+            val resultsArray = root.optJSONArray("results") ?: JSONArray()
+            val parsed = mutableListOf<TvSearchResult>()
+            val seenUrls = HashSet<String>()
+
+            for (i in 0 until resultsArray.length()) {
+                val obj = resultsArray.optJSONObject(i) ?: continue
+                if (obj.optBoolean("is_ad", false)) continue
+                val rawUrl = obj.optString("url", "")
+                val cleanUrl = unwrapRedirectUrl(rawUrl)
+                if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) continue
+                if (!seenUrls.add(cleanUrl)) continue
+
+                val title = stripHtml(obj.optString("title", ""))
+                if (title.isBlank()) continue
+                val content = stripHtml(obj.optString("content", ""))
+                val imgSrc = obj.optString("img_src", "").trim()
+                val categoryRaw = obj.optString("category", "").lowercase()
+                val category = when {
+                    categoryRaw == "images" || imgSrc.isNotBlank() -> SearchCategory.IMAGES
+                    categoryRaw == "videos" -> SearchCategory.VIDEOS
+                    else -> classifyCategory(cleanUrl, title)
+                }
+
+                parsed.add(
+                    TvSearchResult(
+                        title = title,
+                        url = cleanUrl,
+                        snippet = content.ifBlank { formatHost(cleanUrl) },
+                        category = category,
+                        imgSrc = imgSrc
+                    )
+                )
+            }
+
+            val suggestionsArray = root.optJSONArray("suggestions") ?: JSONArray()
+            val suggestions = (0 until suggestionsArray.length())
+                .mapNotNull { idx -> suggestionsArray.optString(idx).trim().takeIf { it.isNotBlank() } }
+                .distinct()
+                .take(6)
+
+            return TvSearchResponse(
+                query = query,
+                results = parsed,
+                suggestions = suggestions
+            )
         }
-        return normalized
-    }
 
-    private fun stripHtml(raw: String): String {
-        return raw
-            .replace(Regex("<[^>]+>"), "")
-            .replace("&amp;", "&")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
+        private fun formatHost(url: String): String {
+            return runCatching { URI(url).host?.removePrefix("www.").orEmpty() }.getOrDefault(url)
+        }
 
-    private fun classifyCategory(url: String, title: String): SearchCategory {
-        val lower = (url + " " + title).lowercase()
-        return when {
-            lower.contains("youtube.com") || lower.contains("youtu.be") ||
-                lower.contains("vimeo.com") || lower.contains("dailymotion") ||
-                lower.contains("video") -> SearchCategory.VIDEOS
-            lower.contains("images") || lower.contains("imgur") ||
-                lower.contains("pinterest") || lower.contains("unsplash") ||
-                lower.contains("pexels") -> SearchCategory.IMAGES
-            else -> SearchCategory.ALL
+        internal fun stripHtml(raw: String): String {
+            return raw
+                .replace(Regex("<[^>]+>"), "")
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        private fun classifyCategory(url: String, title: String): SearchCategory {
+            val lower = (url + " " + title).lowercase()
+            return when {
+                lower.contains("youtube.com") || lower.contains("youtu.be") ||
+                    lower.contains("vimeo.com") || lower.contains("dailymotion") -> SearchCategory.VIDEOS
+                else -> SearchCategory.ALL
+            }
         }
     }
 }

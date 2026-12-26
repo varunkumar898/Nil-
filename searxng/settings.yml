@@ -1,0 +1,33 @@
+# Lightweight single-user SearXNG configuration for Nil Browser (1 GB RAM Android TV / Termux)
+use_default_settings: true
+
+general:
+  instance_name: "Nil Search"
+  debug: false
+
+server:
+  port: 8888
+  bind_address: "0.0.0.0"
+  # Replace with: openssl rand -hex 32
+  secret_key: "CHANGE_ME_GENERATE_WITH_OPENSSL_RAND_HEX_32"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "en"
+  formats:
+    - html
+    - json
+
+engines:
+  - name: bing
+    disabled: true
+  - name: bing images
+    disabled: true
+  - name: bing news
+    disabled: true
+  - name: bing videos
+    disabled: true

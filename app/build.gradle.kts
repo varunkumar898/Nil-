@@ -18,6 +18,7 @@ android {
         versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "SEARXNG_BASE_URL", "\"http://127.0.0.1:8888\"")
     }
 
     buildFeatures {
